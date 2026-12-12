@@ -48,7 +48,12 @@ export default function OfficeViewer(
     readonly kind: OfficePreviewKind;
   },
 ) {
-  if (props.kind === "docx" || props.kind === "xlsx" || props.kind === "pptx")
+  if (
+    props.kind === "docx" ||
+    props.kind === "xls" ||
+    props.kind === "xlsx" ||
+    props.kind === "pptx"
+  )
     return (
       <Suspense fallback={<FileSurfaceLoading />}>
         <OpenXmlOfficeViewer {...props} kind={props.kind} />

@@ -23,7 +23,7 @@ const Spreadsheet = lazy(() => import("./office/Spreadsheet"));
 const Presentation = lazy(() => import("./office/Presentation"));
 export default function OfficeViewer(
   props: OfficeFileSource & {
-    readonly kind: Extract<OfficePreviewKind, "docx" | "xlsx" | "pptx">;
+    readonly kind: Extract<OfficePreviewKind, "docx" | "xls" | "xlsx" | "pptx">;
   },
 ) {
   const gt = useGT();
@@ -140,7 +140,7 @@ export default function OfficeViewer(
         <div className={FILE_SURFACE_SUBHEADER_CLASS}>
           <span className="text-xs text-muted-foreground" aria-live="polite">
             {details}
-            {props.kind !== "xlsx" ? ` · ${gt`Fit to width`}` : ""}
+            {props.kind !== "xlsx" && props.kind !== "xls" ? ` · ${gt`Fit to width`}` : ""}
           </span>
         </div>
       ) : null}

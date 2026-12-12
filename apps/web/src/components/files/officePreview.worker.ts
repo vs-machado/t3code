@@ -75,6 +75,12 @@ async function handle(input: Exclude<OfficeWorkerRequest, { type: "unlock" }>, p
     });
     return;
   }
+  if (input.kind === "xls") {
+    const { convertLegacyWorkbook } = await import("./legacyWorkbook");
+    const bytes = convertLegacyWorkbook(input.bytes);
+    reply({ type: "xlsx", ...(await prepareOffice(bytes, "xlsx")) });
+    return;
+  }
   if (input.kind === "docx" || input.kind === "xlsx" || input.kind === "pptx") {
     const bytes = isCompoundOfficeFile(input.bytes)
       ? (await import("./officeEncryption")).decryptOffice(input.bytes, password)

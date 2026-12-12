@@ -47,6 +47,7 @@ export type FilePreviewKind =
   | "archive"
   | "sqlite"
   | "docx"
+  | "xls"
   | "xlsx"
   | "pptx"
   | "odt"
@@ -171,6 +172,7 @@ export const FILE_TEXT_PREVIEW_MAX_BYTES = 1024 * 1024;
 
 const OFFICE_MIME_TYPES = {
   docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  xls: "application/vnd.ms-excel",
   xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
   pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
   odt: "application/vnd.oasis.opendocument.text",
@@ -189,13 +191,18 @@ export function officePreviewKind(file: {
 }): OfficePreviewKind | null {
   const mime = file.mimeType?.split(";", 1)[0]?.trim().toLowerCase() ?? "";
   if (mime === "text/rtf") return "rtf";
+  // Some hosts also label CSV and modern workbooks as MS Excel.
+  if (mime === OFFICE_MIME_TYPES.xls) {
+    if (/\.(csv|tsv)$/i.test(file.name)) return null;
+    if (/\.xlsx$/i.test(file.name)) return "xlsx";
+  }
   for (const kind of Object.keys(OFFICE_MIME_TYPES) as OfficePreviewKind[]) {
     if (mime === OFFICE_MIME_TYPES[kind]) return kind;
     if (
       (!mime ||
         GENERIC_MIME_TYPES.has(mime) ||
         mime === "text/plain" ||
-        ((kind === "docx" || kind === "xlsx" || kind === "pptx") &&
+        ((kind === "xls" || kind === "docx" || kind === "xlsx" || kind === "pptx") &&
           (mime === "application/x-ole-storage" || mime === "application/cdfv2")) ||
         (kind === "ipynb" && mime === "application/json")) &&
       file.name.toLowerCase().endsWith(`.${kind}`)
