@@ -297,6 +297,7 @@ describe("AssetAccess", () => {
       for (const name of [
         "data.csv",
         "report.docx",
+        "legacy.xls",
         "sheet.xlsx",
         "slides.pptx",
         "archive.zip",

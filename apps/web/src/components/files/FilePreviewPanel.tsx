@@ -585,18 +585,24 @@ function WorkspaceDocumentPreview(props: {
   readonly refreshRevision: number;
   readonly actionsTarget: HTMLElement | null | undefined;
 }) {
+  // Stock SSH servers may reject inline Excel assets before our local viewer
+  // can read them. Request the same scoped bytes used by Save instead.
+  const kind = officePreviewKind({ name: props.name });
+  const download = !props.document || kind === "xls" || kind === "xlsx";
+  const disposition = download ? { disposition: "attachment" as const } : {};
   const resource =
     props.draft && props.document
       ? {
           _tag: "draft-workspace-file" as const,
           cwd: props.workspaceRoot,
+          ...disposition,
           path: props.absolutePath,
         }
       : {
           _tag: "media-file" as const,
           threadId: props.threadRef.threadId,
           path: props.absolutePath,
-          ...(props.document ? {} : { disposition: "attachment" as const }),
+          ...disposition,
         };
   const gt = useGT();
   // Drafts keep reloading on every workspace mutation, as before.
