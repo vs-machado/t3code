@@ -359,3 +359,29 @@ export function closeThreadPopout(threadRef: ScopedThreadRef): void {
   popout.stopMirroringStyles();
   popout.window.close();
 }
+
+export async function openPanelWindow(signal: AbortSignal) {
+  const name = `t3-thread-popout:${++openedPopouts}`;
+  if (window.desktopBridge) await window.desktopBridge.allowThreadPopout(name);
+  if (signal.aborted) return null;
+  const child = window.open("about:blank", name, "popup,width=850,height=850");
+  if (!child) throw new Error("Panel window blocked");
+  signal.addEventListener("abort", () => child.close(), { once: true });
+  const doc = child.document;
+  doc.title = "T3 Code";
+  makeNodesWithThisDocument(doc);
+  const stopStyles = mirrorDocumentStyles(doc);
+  const stopButtons = trackWindowButtons(doc, name);
+  const cleanup = () => {
+    stopStyles();
+    stopButtons();
+    window.removeEventListener("pagehide", close);
+  };
+  const close = () => child.close();
+  window.addEventListener("pagehide", close);
+  child.addEventListener("pagehide", cleanup, { once: true });
+  const [icons] = await Promise.all([import("./pierre-icons"), stylesLoaded(doc)]);
+  if (signal.aborted || child.closed) return null;
+  icons.ensurePierreIconSprite(doc);
+  return { view: child, host: createPopoutContainer(doc), popups: createPopoutContainer(doc) };
+}

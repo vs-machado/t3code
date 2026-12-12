@@ -1,3 +1,14 @@
+import * as Schema from "effect/Schema";
+import { useGT } from "gt-react";
+import { PanelLeft, PanelRight, ExternalLink, PanelsTopLeft } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { useLocalStorage } from "../../hooks/useLocalStorage";
+import { OwnerWindowContext } from "../../lib/ownerWindow";
+import { openPanelWindow } from "../../threadPopoutStore";
+import { Button } from "../ui/button";
+import { PortalContainerContext } from "../ui/portal-container";
+import { SharedTooltipProvider } from "../ui/shared-tooltip";
 import { usePreviewPanelInlineSize } from "../../hooks/usePreviewPanelInlineSize";
 import { RightPanelSheet } from "../RightPanelSheet";
 import { RightPanelTabs, type RightPanelTabsProps } from "../RightPanelTabs";
@@ -27,12 +38,104 @@ export function ChatRightPanel(props: ChatRightPanelProps) {
     layoutControls,
     ...tabs
   } = props;
+  const gt = useGT();
+  const [left, setLeft] = useLocalStorage("t3code:panel-left", false, Schema.Boolean);
+  const [popup, setPopup] = useState<Awaited<ReturnType<typeof openPanelWindow>>>(null);
+  const request = useRef<AbortController | null>(null);
+  useEffect(() => () => request.current?.abort(), []);
+  // Maximizing from the main title bar brings the panel back into that window.
+  useEffect(() => {
+    if (maximized) popup?.view.close();
+  }, [maximized, popup]);
+  const detach = async () => {
+    if (request.current) return;
+    const controller = new AbortController();
+    request.current = controller;
+    try {
+      const result = await openPanelWindow(controller.signal);
+      if (!result || controller.signal.aborted) {
+        request.current = null;
+        return;
+      }
+      result.view.addEventListener(
+        "pagehide",
+        () => {
+          request.current = null;
+          setPopup(null);
+        },
+        { once: true },
+      );
+      setPopup(result);
+    } catch {
+      controller.abort();
+      request.current = null;
+      window.alert(gt`Could not open the panel window. Check your pop-up permissions.`);
+    }
+  };
+  const dockLeft = left && !maximized && !sheet && !popup;
   const inlineSize = usePreviewPanelInlineSize({
     container: workspaceLayoutElement,
+    dockLeft,
     widthStorageKey,
   });
+  const move = left ? gt`Move panel right` : gt`Move panel left`;
+  const detachLabel = popup ? gt`Reattach panel` : gt`Detach panel`;
+  const controls = (
+    <div className="flex shrink-0 items-center [-webkit-app-region:no-drag]">
+      {!popup && !maximized && (
+        <Button
+          variant="ghost"
+          size="icon-xs"
+          title={move}
+          aria-label={move}
+          onClick={() => setLeft(!left)}
+        >
+          {left ? <PanelRight /> : <PanelLeft />}
+        </Button>
+      )}
+      {(!maximized || popup) && (
+        <Button
+          variant="ghost"
+          size="icon-xs"
+          title={detachLabel}
+          aria-label={detachLabel}
+          onClick={() => (popup ? popup.view.close() : void detach())}
+        >
+          {popup ? <PanelsTopLeft /> : <ExternalLink />}
+        </Button>
+      )}
+    </div>
+  );
+  if (popup) {
+    return createPortal(
+      <OwnerWindowContext value={popup.view}>
+        <PortalContainerContext value={popup.popups}>
+          <SharedTooltipProvider>
+            <div className="flex h-dvh min-h-0 bg-background text-foreground">
+              <RightPanelTabs
+                {...tabs}
+                mode="inline"
+                maximized
+                inlineSize={inlineSize}
+                dockControls={controls}
+              />
+            </div>
+          </SharedTooltipProvider>
+        </PortalContainerContext>
+      </OwnerWindowContext>,
+      popup.host,
+    );
+  }
   if (!sheet) {
-    return <RightPanelTabs {...tabs} mode="inline" maximized={maximized} inlineSize={inlineSize} />;
+    return (
+      <RightPanelTabs
+        {...tabs}
+        mode="inline"
+        maximized={maximized}
+        inlineSize={inlineSize}
+        dockControls={controls}
+      />
+    );
   }
   return (
     <RightPanelSheet
