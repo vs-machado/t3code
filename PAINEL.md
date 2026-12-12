@@ -23,3 +23,4 @@ Para gerar um patch atualizado após o rebase, mantendo a alteração em um úni
 2. Arraste a divisória nos dois lados e recarregue para confirmar o lado salvo.
 3. Destaque, troque de aba e feche a janela. Repita usando o botão de reencaixe.
 4. Confira os modos maximizado e compacto e a barra de título com a sidebar recolhida.
+5. Em Changes, confira a ?rvore ? esquerda do diff e ajuste a divis?ria com o mouse e as setas.

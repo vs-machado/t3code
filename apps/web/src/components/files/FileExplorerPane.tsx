@@ -15,6 +15,7 @@ const FILE_CONTENT_MIN_WIDTH = 256;
  * and use a separate saved width, minimum and resize label. A chosen width overrides the default.
  */
 export function FileExplorerPane({
+  side = "right",
   resizable,
   children,
   storageKey = "t3code.fileExplorerWidth",
@@ -23,6 +24,7 @@ export function FileExplorerPane({
   minWidth = MIN_WIDTH,
   resizeLabel,
 }: {
+  side?: "left" | "right";
   resizable: boolean;
   children: ReactNode;
   storageKey?: string;
@@ -39,7 +41,7 @@ export function FileExplorerPane({
     defaultWidth: responsiveDefaultWidth,
     minWidth,
     maxWidth,
-    edge: "left",
+    edge: side === "left" ? "right" : "left",
   });
 
   return (
@@ -66,7 +68,8 @@ export function FileExplorerPane({
       aria-label={gt`File explorer`}
       className={cn(
         "relative flex min-h-0 min-w-0 shrink-0 bg-background",
-        resizable ? "border-l border-border/60" : "flex-1",
+        resizable ? "border-border/60" : "flex-1",
+        resizable && (side === "left" ? "border-r" : "border-l"),
       )}
       style={
         resizable
@@ -80,6 +83,7 @@ export function FileExplorerPane({
       {resizable ? (
         <RightPanelResizeHandle
           handlers={handlers}
+          className={side === "left" ? "left-auto right-0 rotate-180" : ""}
           label={resizeLabel ?? gt`Resize file explorer`}
           tabIndex={0}
           aria-valuenow={width}
@@ -87,13 +91,14 @@ export function FileExplorerPane({
           aria-valuemax={maxWidth}
           onKeyDown={(event) => {
             if (event.altKey || event.ctrlKey || event.metaKey) return;
+            const step = side === "left" ? 16 : -16;
             let nextWidth: number;
             switch (event.key) {
               case "ArrowLeft":
-                nextWidth = width + 16;
+                nextWidth = width - step;
                 break;
               case "ArrowRight":
-                nextWidth = width - 16;
+                nextWidth = width + step;
                 break;
               case "Home":
                 nextWidth = minWidth;
