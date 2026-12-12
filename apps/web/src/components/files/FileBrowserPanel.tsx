@@ -1,3 +1,11 @@
+import {
+  revisionedQuery,
+  workingTreeStatusRevision,
+} from "@t3tools/client-runtime/state/revisionedQuery";
+import { useEnvironmentQuery } from "~/state/query";
+import { vcsEnvironment } from "~/state/vcs";
+import { reviewEnvironment } from "~/state/review";
+import { fileGitStatus } from "./fileGitStatus";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { contextMenuSourceOf } from "../../contextMenuSource";
 import { m } from "~/i18n/messages";
@@ -493,17 +501,43 @@ export default function FileBrowserPanel({
     loadExpanded();
     return model.subscribe(loadExpanded);
   }, [directoryEntries, directoryPaths, expansionRoot, load, model, pendingExpandedPaths]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pushes ignored-file status into the imperative Pierre tree model
-  useEffect(() => {
-    model.setGitStatus(
-      entries
-        .filter((entry) => entry.ignored)
-        .map((entry) => ({
-          path: treePath(entry),
-          status: "ignored",
-        })),
+  const git = useEnvironmentQuery(
+    vcsEnvironment.status({ environmentId, input: { cwd, omitWorkingTreeFiles: false } }),
+  );
+  const root = git.data?.workingTree.rootPath ?? cwd;
+  const revision = workingTreeStatusRevision(git.data);
+  const preview = (trackedOnly: boolean) =>
+    revisionedQuery(
+      reviewEnvironment.diffPreview({
+        environmentId,
+        input: {
+          cwd: root,
+          sourceKind: "working-tree",
+          metadataOnly: true,
+          ignoreWhitespace: false,
+          ...(trackedOnly ? { trackedOnly: true } : {}),
+        },
+      }),
+      workspaceMutationId,
+      revision === undefined ? {} : { detail: revision },
     );
-  }, [entries, model]);
+  const dirty = git.data?.isRepo && git.data.hasWorkingTreeChanges;
+  const all = useEnvironmentQuery(dirty ? preview(false) : null);
+  const files = all.data?.sources.find((source) => source.kind === "working-tree")?.files;
+  // The complete diff calls both staged additions and untracked files "new".
+  const tracked = useEnvironmentQuery(
+    dirty && files?.some((file) => file.changeType === "new") ? preview(true) : null,
+  );
+  const indexed = tracked.data?.sources.find((source) => source.kind === "working-tree")?.files;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- sync Git decorations with the imperative Pierre tree
+  useEffect(() => {
+    const changes = dirty
+      ? (files ??
+        git.data?.workingTree.files.map(({ path }) => ({ path, previousPath: null })) ??
+        [])
+      : [];
+    model.setGitStatus(fileGitStatus(entries, cwd, root, changes, indexed));
+  }, [entries, model, cwd, root, dirty, files, indexed, git.data]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads the selected file's ancestor directories and aborts on cleanup
   useEffect(() => {
     if (!selectedPath) return;
@@ -527,6 +561,9 @@ export default function FileBrowserPanel({
     model.setComposition(model.getComposition());
   };
   const handleRefresh = () => {
+    git.refresh();
+    all.refresh();
+    tracked.refresh();
     refreshDirectories();
     if (query.trim()) pathSearch.refresh();
     onRefreshSelectedFile?.();
