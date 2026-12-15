@@ -47,7 +47,12 @@ export function usePreviewPanelInlineSize(
     // flash on mount. Only the derived cap is stored: the row resizes every frame
     // of a sidebar drag, but an unchanged cap skips re-rendering the owner.
     const measure = () => {
-      setMaxWidth(getPreviewPanelMaxWidth(view.innerWidth, row?.clientWidth));
+      const dock = host.parentElement;
+      const available =
+        row && dock?.hasAttribute("data-panel-dock")
+          ? row.clientWidth + dock.offsetWidth
+          : row?.clientWidth;
+      setMaxWidth(getPreviewPanelMaxWidth(view.innerWidth, available));
     };
     measure();
     let frame = 0;

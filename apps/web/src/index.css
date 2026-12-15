@@ -2868,3 +2868,10 @@ code {
 .messages-timeline-scroll:focus-visible {
   outline: none;
 }
+
+/* Keep the fixed thread sidebar aligned with its gap after the workspace dock. */
+[data-slot="sidebar-wrapper"] > [data-slot="sidebar"][data-side="left"] > [data-app-sidebar],
+[data-slot="sidebar-wrapper"] > [data-slot="sidebar-restore-edge"],
+[data-slot="sidebar-wrapper"][data-sidebar-state="expanded"] > [data-sidebar-control] {
+  translate: var(--panel-dock-width, 0px) 0;
+}

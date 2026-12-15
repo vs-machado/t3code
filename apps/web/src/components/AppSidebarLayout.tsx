@@ -1,3 +1,4 @@
+import { observeResize } from "~/lib/observeResize";
 import { useAtomValue } from "@effect/atom-react";
 import { useGT } from "gt-react";
 import * as Schema from "effect/Schema";
@@ -419,6 +420,19 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
   );
 }
 
+// The sidebar and its controls are fixed to the window. Offset only those
+// elements while the dock grows, including during pointer drags and transitions.
+function attachPanelDock(host: HTMLDivElement) {
+  const wrapper = host.parentElement!;
+  const stop = observeResize(host, () => {
+    wrapper.style.setProperty("--panel-dock-width", host.offsetWidth + "px");
+  });
+  return () => {
+    stop();
+    wrapper.style.removeProperty("--panel-dock-width");
+  };
+}
+
 export function AppSidebarLayout({
   children,
   showSidebar = true,
@@ -481,6 +495,11 @@ export function AppSidebarLayout({
         storageKey="chat_thread_sidebar_open"
         style={sidebarProviderStyle}
       >
+        <div
+          ref={attachPanelDock}
+          data-panel-dock=""
+          className="relative z-20 flex h-full shrink-0"
+        />
         {showSidebar ? (
           <>
             <SidebarBrandWidthProbe isElectron={isElectron} onWidthChange={setBrandWidth} />

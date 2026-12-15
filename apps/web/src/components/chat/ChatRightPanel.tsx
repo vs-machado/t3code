@@ -39,11 +39,12 @@ export function ChatRightPanel(props: ChatRightPanelProps) {
     ...tabs
   } = props;
   const gt = useGT();
-  const [left, setLeft] = useLocalStorage("t3code:panel-left", false, Schema.Boolean);
+  const [left, setLeft] = useLocalStorage("t3code:panel-left", true, Schema.Boolean);
   const [popup, setPopup] = useState<Awaited<ReturnType<typeof openPanelWindow>>>(null);
   const request = useRef<AbortController | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- close the native panel window on unmount
   useEffect(() => () => request.current?.abort(), []);
-  // Maximizing from the main title bar brings the panel back into that window.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Maximizing from the main title bar brings the panel back into that window.
   useEffect(() => {
     if (maximized) popup?.view.close();
   }, [maximized, popup]);
@@ -73,6 +74,11 @@ export function ChatRightPanel(props: ChatRightPanelProps) {
     }
   };
   const dockLeft = left && !maximized && !sheet && !popup;
+  const dock = dockLeft
+    ? workspaceLayoutElement
+        ?.closest('[data-slot="sidebar-wrapper"]')
+        ?.querySelector<HTMLElement>(":scope > [data-panel-dock]")
+    : null;
   const inlineSize = usePreviewPanelInlineSize({
     container: workspaceLayoutElement,
     dockLeft,
@@ -127,7 +133,7 @@ export function ChatRightPanel(props: ChatRightPanelProps) {
     );
   }
   if (!sheet) {
-    return (
+    const panel = (
       <RightPanelTabs
         {...tabs}
         mode="inline"
@@ -136,6 +142,7 @@ export function ChatRightPanel(props: ChatRightPanelProps) {
         dockControls={controls}
       />
     );
+    return dock ? createPortal(panel, dock) : panel;
   }
   return (
     <RightPanelSheet
