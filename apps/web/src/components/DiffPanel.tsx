@@ -1300,7 +1300,9 @@ export default function DiffPanel({
 
   // Two pickers leave no room for these in a phone-width panel, where a split view cannot fit anyway.
   const narrowHeaderHidden =
-    repositorySections.length > 0 ? "@max-[30rem]/diff-header:hidden" : undefined;
+    repositorySections.length > 0
+      ? "@max-[30rem]/diff-header:hidden"
+      : "@max-[26rem]/diff-header:hidden";
   const headerRow = (
     <>
       <div className="@container/diff-refs flex min-w-0 flex-1 items-center gap-3 [-webkit-app-region:no-drag]">
@@ -1728,7 +1730,7 @@ export default function DiffPanel({
       </div>
       <div
         className={cn(
-          "flex shrink-0 items-center gap-1 [-webkit-app-region:no-drag]",
+          "ml-auto flex shrink-0 items-center justify-end gap-1 [-webkit-app-region:no-drag]",
           headerCommitSha !== null && "gap-0",
         )}
       >

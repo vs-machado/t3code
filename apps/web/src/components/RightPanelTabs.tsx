@@ -1,3 +1,4 @@
+import { FileExplorerPane } from "./files/FileExplorerPane";
 import { LocalGraph, type GraphTarget } from "./LocalGraph";
 import { GitGraph } from "lucide-react";
 import { msg, T, useGT, useMessages } from "gt-react";
@@ -156,6 +157,7 @@ export interface RightPanelTabsProps {
   defaultWidth?: number;
   inlineSize?: PreviewPanelInlineSize;
   graphTarget?: GraphTarget | null;
+  detached?: boolean;
   dockControls?: ReactNode;
   layoutControls?: ReactNode;
   selectionScope?: string | null;
@@ -382,6 +384,7 @@ function RightPanelEmptyState(props: {
   browserProfiles: ReadonlyArray<{ readonly id: string; readonly name: string }>;
   onAddTerminal: () => void;
   onAddDiff: () => void;
+  onAddGraph?: (() => void) | undefined;
   onAddFiles: () => void;
   onAddPullRequest: () => void;
   onAddPullRequests: () => void;
@@ -438,6 +441,18 @@ function RightPanelEmptyState(props: {
       disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.diff),
       onClick: props.onAddDiff,
     },
+    ...(props.onAddGraph
+      ? [
+          {
+            label: msg("Git Graph"),
+            icon: GitGraph,
+            shortcut: "G",
+            available: true,
+            disabledReason: "",
+            onClick: props.onAddGraph,
+          },
+        ]
+      : []),
     {
       label: msg("Pull request"),
       icon: PullRequestGlyph.pullRequest,
@@ -1306,13 +1321,16 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
   const { resolvedTheme } = useTheme();
   const tabListRef = useRef<HTMLDivElement>(null);
   const addSurfaceTriggerRef = useRef<HTMLButtonElement>(null);
-  const [graphScope, setGraphScope] = useState<string | null>(null);
-  const scope = JSON.stringify([
-    props.selectionScope,
-    props.activeSurfaceId,
-    props.graphTarget?.cwd,
-  ]);
-  const showGraph = graphScope === scope && !!props.graphTarget;
+  const [graphScope, setGraphScope] = useState<{ key: string; origin: string | null } | null>(null);
+  const scope = JSON.stringify([props.selectionScope, props.graphTarget?.cwd]);
+  const showGraph =
+    graphScope?.key === scope &&
+    !!props.graphTarget &&
+    (graphScope.origin === props.activeSurfaceId || focusedSurface?.kind === "diff");
+  const splitGraph = showGraph && focusedSurface?.kind === "diff";
+  const openGraph = props.graphTarget
+    ? () => setGraphScope({ key: scope, origin: props.activeSurfaceId })
+    : undefined;
   if (graphScope !== null && !showGraph) setGraphScope(null);
   const [renamingDevice, setRenamingDevice] = useState<string | null>(null);
   const [selection, setSelection] = useState<{
@@ -1415,6 +1433,18 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
       disabledReason: messages(SURFACE_DISABLED_REASONS.diff),
       onClick: props.onAddDiff,
     },
+    ...(openGraph
+      ? [
+          {
+            label: msg("Git Graph"),
+            icon: GitGraph,
+            shortcut: "G",
+            available: true,
+            disabledReason: "",
+            onClick: openGraph,
+          },
+        ]
+      : []),
     {
       label: msg("Pull request"),
       icon: PullRequestGlyph.pullRequest,
@@ -1660,6 +1690,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
         return;
       }
       setSelection(null);
+      if (surface.kind !== "diff") setGraphScope(null);
       props.onActivate(surface);
     },
   );
@@ -1764,22 +1795,23 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
       <div
         className={cn(
           "flex h-[var(--workspace-topbar-height)] min-h-[var(--workspace-topbar-height)] shrink-0 items-center gap-1 pl-2",
-          props.mode === "inline" && !props.inlineSize?.dockLeft && !props.layoutControls
+          props.mode === "inline" &&
+            !props.detached &&
+            !props.inlineSize?.dockLeft &&
+            !props.layoutControls
             ? "pr-28"
             : "pr-3",
           ownsDesktopTitleBar && "drag-region",
-          ownsDesktopTitleBar && "wco:pr-(--workspace-native-controls-inset)",
+          ownsDesktopTitleBar &&
+            !props.inlineSize?.dockLeft &&
+            "wco:pr-(--workspace-native-controls-inset)",
           props.mode === "inline" &&
             (props.maximized || props.inlineSize?.dockLeft) &&
             COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS,
         )}
         data-right-panel-tabbar
       >
-        <div
-          onPointerDownCapture={() => setGraphScope(null)}
-          ref={attachTabStrip}
-          className="flex h-full min-w-0 flex-1 items-center gap-1"
-        >
+        <div ref={attachTabStrip} className="flex h-full min-w-0 flex-1 items-center gap-1">
           <ScrollArea
             radius="none"
             hideScrollbars
@@ -1999,7 +2031,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
                 className="shrink-0 [-webkit-app-region:no-drag]"
                 aria-label={gt`Git Graph`}
                 aria-pressed={showGraph}
-                onClick={() => setGraphScope(showGraph ? null : scope)}
+                onClick={() => (showGraph ? setGraphScope(null) : openGraph?.())}
               >
                 <GitGraph />
               </Button>
@@ -2008,7 +2040,10 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
         )}
         {props.dockControls}
         {props.layoutControls}
-        {ownsDesktopTitleBar && !props.inlineSize?.dockLeft && !props.layoutControls ? (
+        {ownsDesktopTitleBar &&
+        !props.detached &&
+        !props.inlineSize?.dockLeft &&
+        !props.layoutControls ? (
           <span aria-hidden className="hidden w-24 shrink-0 wco:block" />
         ) : null}
         {ownsDesktopTitleBar ? (
@@ -2018,41 +2053,59 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
           />
         ) : null}
       </div>
-      {showGraph && props.graphTarget && (
-        <LocalGraph target={props.graphTarget} close={() => setGraphScope(null)} />
-      )}
-      <div
-        className={showGraph ? "hidden" : "flex min-h-0 flex-1 flex-col"}
-        data-right-panel-surface-content
-      >
-        {props.activeSurfaceId === null ? (
-          <RightPanelEmptyState
-            open={props.open ?? true}
-            onAddBrowser={props.onAddBrowser}
-            onAddBrowserInProfile={props.onAddBrowserInProfile}
-            browserProfiles={browserProfiles}
-            onAddTerminal={props.onAddTerminal}
-            onAddDiff={props.onAddDiff}
-            onAddFiles={props.onAddFiles}
-            onAddPullRequest={props.onAddPullRequest}
-            onAddPullRequests={props.onAddPullRequests}
-            onAddDevice={props.onAddDevice}
-            onAddSubagents={props.onAddSubagents}
-            onAddSideChat={props.onAddSideChat}
-            browserAvailable={props.browserAvailable}
-            terminalAvailable={props.terminalAvailable}
-            diffAvailable={props.diffAvailable}
-            filesAvailable={props.filesAvailable}
-            pullRequestAvailable={props.pullRequestAvailable}
-            pullRequestsAvailable={props.pullRequestsAvailable}
-            deviceAvailable={props.deviceAvailable}
-            subagentsAvailable={props.subagentsAvailable === true}
-            sideChatAvailable={props.sideChatAvailable === true}
-            sideChatDisabledReason={props.sideChatDisabledReason ?? null}
-          />
-        ) : (
-          props.children
+      <div className="flex min-h-0 min-w-0 flex-1 overflow-auto">
+        {showGraph && props.graphTarget && (
+          <FileExplorerPane
+            side="left"
+            resizable={splitGraph}
+            storageKey="t3code:graph-width"
+            defaultWidth={300}
+            defaultWidthFraction={0.37}
+            minWidth={190}
+            label={gt`Git Graph`}
+            resizeLabel={gt`Resize Git Graph`}
+          >
+            <LocalGraph target={props.graphTarget} close={() => setGraphScope(null)} />
+          </FileExplorerPane>
         )}
+        <div
+          className={cn(
+            "flex min-h-0 min-w-0 flex-1 flex-col",
+            splitGraph && "min-w-[300px]",
+            showGraph && !splitGraph && "hidden",
+          )}
+          data-right-panel-surface-content
+        >
+          {props.activeSurfaceId === null ? (
+            <RightPanelEmptyState
+              open={props.open ?? true}
+              onAddBrowser={props.onAddBrowser}
+              onAddBrowserInProfile={props.onAddBrowserInProfile}
+              browserProfiles={browserProfiles}
+              onAddTerminal={props.onAddTerminal}
+              onAddDiff={props.onAddDiff}
+              onAddGraph={openGraph}
+              onAddFiles={props.onAddFiles}
+              onAddPullRequest={props.onAddPullRequest}
+              onAddPullRequests={props.onAddPullRequests}
+              onAddDevice={props.onAddDevice}
+              onAddSubagents={props.onAddSubagents}
+              onAddSideChat={props.onAddSideChat}
+              browserAvailable={props.browserAvailable}
+              terminalAvailable={props.terminalAvailable}
+              diffAvailable={props.diffAvailable}
+              filesAvailable={props.filesAvailable}
+              pullRequestAvailable={props.pullRequestAvailable}
+              pullRequestsAvailable={props.pullRequestsAvailable}
+              deviceAvailable={props.deviceAvailable}
+              subagentsAvailable={props.subagentsAvailable === true}
+              sideChatAvailable={props.sideChatAvailable === true}
+              sideChatDisabledReason={props.sideChatDisabledReason ?? null}
+            />
+          ) : (
+            props.children
+          )}
+        </div>
       </div>
     </PreviewPanelShell>
   );

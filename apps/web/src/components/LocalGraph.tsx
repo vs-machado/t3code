@@ -24,11 +24,12 @@ export function LocalGraph({ target, close }: { target: GraphTarget; close: () =
   const [branch, setBranch] = useState("");
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState(false);
+  const [selected, setSelected] = useState<string | null>(null);
   const openCommit = (sha: string) => {
     const ref = { environmentId: target.environmentId, threadId: target.threadId };
     useDiffPanelStore.getState().selectCommit(ref, sha, null);
     useRightPanelStore.getState().open(ref, "diff");
-    close();
+    setSelected(sha);
   };
   const load = async () => {
     const { environmentId, threadId, cwd } = target;
@@ -79,10 +80,10 @@ export function LocalGraph({ target, close }: { target: GraphTarget; close: () =
   const rows = graphRows(commits, branch);
   const width = x(Math.max(0, ...rows.map((r) => r.lane))) + 12;
   return (
-    <section className="flex min-h-0 flex-1 flex-col bg-background text-foreground">
-      <div className="flex items-center gap-2 border-b px-3 py-2 text-xs">
+    <section className="@container/graph flex min-h-0 min-w-0 flex-1 flex-col bg-background text-foreground">
+      <div className="flex h-10 shrink-0 items-center gap-1 border-b px-2 text-xs">
         <GitGraph className="size-4" />
-        <strong className="shrink-0">{gt`Git Graph`}</strong>
+        <strong className="hidden shrink-0 @[360px]/graph:block">{gt`Git Graph`}</strong>
         <select
           className="min-w-0 flex-1 truncate rounded border bg-background p-1"
           aria-label={gt`Local branches`}
@@ -124,7 +125,8 @@ export function LocalGraph({ target, close }: { target: GraphTarget; close: () =
         {rows.map(({ commit: c, lane, incoming, edges }) => (
           <button
             key={c.hash}
-            className="flex h-12 w-full items-center gap-2 px-2 text-left hover:bg-muted"
+            aria-pressed={selected === c.hash}
+            className="flex h-12 w-full items-center gap-2 px-2 text-left hover:bg-muted aria-pressed:bg-primary/10 border-l-2 border-transparent aria-pressed:border-primary"
             aria-label={gt`Open diff for ${{ sha: c.hash.slice(0, 8) }} ? ${{ subject: c.subject }}`}
             onClick={() => openCommit(c.hash)}
           >
@@ -165,7 +167,7 @@ export function LocalGraph({ target, close }: { target: GraphTarget; close: () =
           </button>
         ))}
       </div>
-      <div className="mt-auto border-t px-3 py-2 text-xs text-muted-foreground">{gt`Local history · up to ${{ count: graphLimit }} commits`}</div>
+      <div className="mt-auto shrink-0 border-t px-3 py-2 text-xs text-muted-foreground">{gt`Local history · up to ${{ count: graphLimit }} commits`}</div>
     </section>
   );
 }

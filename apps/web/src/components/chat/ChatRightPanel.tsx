@@ -122,6 +122,7 @@ export function ChatRightPanel(props: ChatRightPanelProps) {
                 {...tabs}
                 mode="inline"
                 maximized
+                detached
                 inlineSize={inlineSize}
                 dockControls={controls}
               />

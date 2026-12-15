@@ -22,6 +22,7 @@ export function FileExplorerPane({
   defaultWidth = 256,
   defaultWidthFraction,
   minWidth = MIN_WIDTH,
+  label,
   resizeLabel,
 }: {
   side?: "left" | "right";
@@ -31,6 +32,7 @@ export function FileExplorerPane({
   defaultWidth?: number;
   defaultWidthFraction?: number;
   minWidth?: number;
+  label?: string;
   resizeLabel?: string;
 }) {
   const gt = useGT();
@@ -65,7 +67,7 @@ export function FileExplorerPane({
         measure();
         return observeResize(row, measure);
       }}
-      aria-label={gt`File explorer`}
+      aria-label={label ?? gt`File explorer`}
       className={cn(
         "relative flex min-h-0 min-w-0 shrink-0 bg-background",
         resizable ? "border-border/60" : "flex-1",
