@@ -23,3 +23,23 @@ it("connects merge parents and filters by local ancestry", () => {
   expect(rows[3]?.lane).toBe(0);
   expect(rows[3]?.edges).toEqual([]);
 });
+
+it("keeps multiline descriptions separate from the next commit and terminal prompt", () => {
+  const first = "a".repeat(40);
+  const next = "b".repeat(40);
+  const history = [
+    `T3G:${first}|${next}|42||Ada|Title | one`,
+    "First line",
+    "",
+    "Second | paragraph",
+    `T3END:${first}`,
+    `T3G:${next}||41||Bob|Title two`,
+    "",
+    `T3END:${next}`,
+    "PS> echo T3_GRAPH_DONE",
+  ].join("\r\n");
+  expect(parseGraph(history).map((c) => [c.subject, c.body])).toEqual([
+    ["Title | one", "First line\n\nSecond | paragraph"],
+    ["Title two", ""],
+  ]);
+});

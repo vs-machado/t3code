@@ -2,7 +2,7 @@
 export const graphCommand =
   'git --no-pager log --branches --topo-order --no-color --no-show-signature --decorate=short "--decorate-refs=refs/heads/*" --decorate-refs=HEAD -n ' +
   graphLimit +
-  ' "--format=T3G:%H|%P|%at|%D|%an|%s"';
+  ' "--format=T3G:%H|%P|%at|%D|%an|%s%n%b%nT3END:%H"';
 
 export interface GraphCommit {
   hash: string;
@@ -11,15 +11,22 @@ export interface GraphCommit {
   refs: string[];
   author: string;
   subject: string;
+  body: string;
 }
 
 export function parseGraph(history: string): GraphCommit[] {
   const commits = new Map<string, GraphCommit>();
-  for (const match of history.matchAll(
+  const output = history.replace(/\r+\n/g, "\n");
+  let end = 0;
+  for (const match of output.matchAll(
     /T3G:([a-f0-9]{40,64})\|([a-f0-9 ]*)\|(\d+)\|([^|\r\n]*)\|([^|\r\n]*)\|([^\r\n]*)/g,
   )) {
     const [, hash, parents, time, refs, author, subject] = match;
-    if (!hash) continue;
+    if (!hash || match.index < end) continue;
+    const start = match.index + match[0].length;
+    const marker = "\nT3END:" + hash;
+    const stop = output.indexOf(marker, start);
+    if (stop !== -1) end = stop + marker.length;
     commits.set(hash, {
       hash,
       parents: parents?.split(" ").filter(Boolean) ?? [],
@@ -27,6 +34,7 @@ export function parseGraph(history: string): GraphCommit[] {
       refs: refs?.split(", ").filter(Boolean) ?? [],
       author: author ?? "",
       subject: subject ?? "",
+      body: stop === -1 ? "" : output.slice(start, stop).trim(),
     });
   }
   return Array.from(commits.values());

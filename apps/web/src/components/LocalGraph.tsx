@@ -1,3 +1,5 @@
+import { SharedTooltipTrigger } from "./ui/shared-tooltip";
+import { TooltipScrollDismissArea } from "./ui/tooltip";
 import { randomUUID } from "~/lib/utils";
 import { useDiffPanelStore } from "~/diffPanelStore";
 import { useRightPanelStore } from "~/rightPanelStore";
@@ -121,52 +123,67 @@ export function LocalGraph({ target, close }: { target: GraphTarget; close: () =
       {!busy && !error && !commits.length && (
         <p className="p-4 text-sm">{gt`No local commits yet.`}</p>
       )}
-      <div className="min-h-0 overflow-auto">
+      <TooltipScrollDismissArea className="min-h-0 overflow-auto">
         {rows.map(({ commit: c, lane, incoming, edges }) => (
-          <button
+          <SharedTooltipTrigger
             key={c.hash}
-            aria-pressed={selected === c.hash}
-            className="flex h-12 w-full items-center gap-2 px-2 text-left hover:bg-muted aria-pressed:bg-primary/10 border-l-2 border-transparent aria-pressed:border-primary"
-            aria-label={gt`Open diff for ${{ sha: c.hash.slice(0, 8) }} ? ${{ subject: c.subject }}`}
-            onClick={() => openCommit(c.hash)}
-          >
-            <svg aria-hidden width={width} height={48} className="shrink-0 overflow-visible">
-              {incoming && <path d={`M${x(lane)} 0v24`} stroke={color(lane)} strokeWidth="2" />}
-              {edges.map(({ from, to, start }) => (
-                <path
-                  key={from + "-" + to}
-                  d={`M${x(from)} ${start} V24 C${x(from)} 40 ${x(to)} 32 ${x(to)} 48`}
-                  stroke={color(to)}
-                  fill="none"
-                  strokeWidth="2"
-                />
-              ))}
-              <circle
-                cx={x(lane)}
-                cy={24}
-                r={4}
-                fill={color(lane)}
-                stroke="var(--background)"
-                strokeWidth="1.5"
-              />
-            </svg>
-            <span className="min-w-0 flex-1 text-xs">
-              <span className="block truncate">
-                {c.refs.length > 0 && (
-                  <span className="mr-2 rounded bg-primary/10 px-1 text-primary">
-                    {c.refs.join(", ")}
-                  </span>
+            side="right"
+            sideOffset={8}
+            className="max-w-96"
+            label={
+              <div className="max-h-[min(50vh,24rem)] overflow-y-auto py-1 text-left leading-relaxed wrap-anywhere">
+                <strong className="block">{c.subject}</strong>
+                {c.body && (
+                  <div className="mt-1.5 whitespace-pre-wrap text-muted-foreground">{c.body}</div>
                 )}
-                {c.subject}
-              </span>
-              <span className="mt-1 block truncate text-muted-foreground">
-                <code>{c.hash.slice(0, 8)}</code> · {c.author} ·{" "}
-                {new Date(c.time).toLocaleDateString()}
-              </span>
-            </span>
-          </button>
+              </div>
+            }
+            render={
+              <button
+                aria-pressed={selected === c.hash}
+                className="flex h-12 w-full items-center gap-2 px-2 text-left hover:bg-muted aria-pressed:bg-primary/10 border-l-2 border-transparent aria-pressed:border-primary"
+                aria-label={gt`Open diff for ${{ sha: c.hash.slice(0, 8) }} ? ${{ subject: c.subject }}`}
+                onClick={() => openCommit(c.hash)}
+              >
+                <svg aria-hidden width={width} height={48} className="shrink-0 overflow-visible">
+                  {incoming && <path d={`M${x(lane)} 0v24`} stroke={color(lane)} strokeWidth="2" />}
+                  {edges.map(({ from, to, start }) => (
+                    <path
+                      key={from + "-" + to}
+                      d={`M${x(from)} ${start} V24 C${x(from)} 40 ${x(to)} 32 ${x(to)} 48`}
+                      stroke={color(to)}
+                      fill="none"
+                      strokeWidth="2"
+                    />
+                  ))}
+                  <circle
+                    cx={x(lane)}
+                    cy={24}
+                    r={4}
+                    fill={color(lane)}
+                    stroke="var(--background)"
+                    strokeWidth="1.5"
+                  />
+                </svg>
+                <span className="min-w-0 flex-1 text-xs">
+                  <span className="block truncate">
+                    {c.refs.length > 0 && (
+                      <span className="mr-2 rounded bg-primary/10 px-1 text-primary">
+                        {c.refs.join(", ")}
+                      </span>
+                    )}
+                    {c.subject}
+                  </span>
+                  <span className="mt-1 block truncate text-muted-foreground">
+                    <code>{c.hash.slice(0, 8)}</code> · {c.author} ·{" "}
+                    {new Date(c.time).toLocaleDateString()}
+                  </span>
+                </span>
+              </button>
+            }
+          />
         ))}
-      </div>
+      </TooltipScrollDismissArea>
       <div className="mt-auto shrink-0 border-t px-3 py-2 text-xs text-muted-foreground">{gt`Local history · up to ${{ count: graphLimit }} commits`}</div>
     </section>
   );
