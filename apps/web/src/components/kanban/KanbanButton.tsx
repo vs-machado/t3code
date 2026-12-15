@@ -32,6 +32,7 @@ import {
   boardSchema,
   defaults,
   laneFor,
+  projectCards,
   lanes,
   launchInput,
   settingsSchema,
@@ -98,7 +99,7 @@ export function KanbanBoard({
   const gt = useGT();
   const navigate = useNavigate();
   const { environmentId, id: projectId, workspaceRoot } = project;
-  const [cards, setCards] = useLocalStorage(storageKey, empty, boardSchema);
+  const [savedCards, setCards] = useLocalStorage(storageKey, empty, boardSchema);
   const [settings, setSettings] = useLocalStorage(
     storageKey + ":defaults",
     defaults,
@@ -115,6 +116,7 @@ export function KanbanBoard({
   const branches = refs.data?.refs.map((r) => r.name) ?? [];
   const current = status.data?.refName ?? refs.data?.refs.find((r) => r.current)?.name ?? null;
   const config = { ...settings, target: settings.target || current || "" };
+  const cards = projectCards(savedCards, threads, config);
   const start = useOrchestrationCommand(threadEnvironment.startTurn, { reportFailure: false });
   const integrate = useFinishTask(environmentId);
   const [busy, setBusy] = useState<ThreadId | null>(null);

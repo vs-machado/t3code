@@ -86,3 +86,40 @@ export function launchInput(
     },
   };
 }
+
+// Project threads are live rows. Only persist overrides when the user edits or completes a card.
+export function projectCards(
+  saved: readonly Card[],
+  threads: readonly {
+    id: ThreadId;
+    title: string;
+    archivedAt: string | null;
+    worktreePath: string | null;
+    lineage: { relationshipToParent: string | null };
+    latestRun: Run | null;
+  }[],
+  settings: Settings,
+): readonly Card[] {
+  const seen = new Set(saved.map((card) => card.id));
+  const cards = [...saved];
+  for (const thread of threads) {
+    if (
+      seen.has(thread.id) ||
+      thread.archivedAt !== null ||
+      thread.lineage.relationshipToParent === "subagent"
+    )
+      continue;
+    seen.add(thread.id);
+    cards.push({
+      id: thread.id,
+      title: thread.title,
+      description: "",
+      settings: { ...settings, worktree: !!thread.worktreePath },
+      base: settings.target,
+      state: thread.latestRun ? "implementing" : "review",
+      previousRun: null,
+      receipt: "",
+    });
+  }
+  return cards;
+}
