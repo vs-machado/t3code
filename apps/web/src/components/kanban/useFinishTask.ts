@@ -71,7 +71,13 @@ export function useFinishTask(environmentId: EnvironmentId) {
             messages[failure] ?? gt`Git stopped at ${{ step: failure }}. Check the task branch.`,
           );
         const receipt = output.match(/^BOARD_OK ([^\r\n]+)/m)?.[1];
-        if (receipt) return receipt;
+        if (receipt)
+          return {
+            receipt,
+            range: card.settings.github
+              ? (url ?? "")
+              : (output.match(/^BOARD_RANGE ([a-f0-9]{40,64}:[a-f0-9]{40,64})$/m)?.[1] ?? ""),
+          };
         if (/^BOARD_EXIT\s*$/m.test(output)) break;
       }
       throw new Error(failed);

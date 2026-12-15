@@ -82,6 +82,7 @@ fi
 if test "$KANBAN_MODE" = push; then
   git push origin "$next:refs/heads/$dst" || fail push-target
 fi
+echo "BOARD_RANGE $old:$next"
 echo "BOARD_OK $dst $(git rev-parse --short "$next")"
 `;
 

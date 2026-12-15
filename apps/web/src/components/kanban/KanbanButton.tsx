@@ -1,3 +1,5 @@
+import { useDeadlinePassed } from "~/hooks/useDeadline";
+import { useSuggestions } from "./useSuggestions";
 import { CardQuestion } from "./CardQuestion";
 import { useThreadActions } from "~/hooks/useThreadActions";
 import { useOlderSettledShelf, useOlderSettledShelfGrowth } from "~/state/olderSettledShelf";
@@ -10,6 +12,7 @@ import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
   ArrowLeft,
+  X,
   Check,
   Columns3,
   GitBranch,
@@ -109,6 +112,7 @@ export function KanbanBoard({
   const gt = useGT();
   const navigate = useNavigate();
   const { environmentId, id: projectId, workspaceRoot } = project;
+  const suggestions = useSuggestions(storageKey, environmentId, workspaceRoot);
   const [savedCards, setCards] = useLocalStorage(storageKey, empty, boardSchema);
   const [settings, setSettings] = useLocalStorage(
     storageKey + ":defaults",
@@ -253,9 +257,10 @@ export function KanbanBoard({
         throw new Error(gt`Check the task checkout and destination before merging.`);
       if (thread?.branch && thread.branch !== source)
         throw new Error(gt`The task checkout changed branches. Verify the branch in the thread.`);
-      const receipt = await integrate(card, cwd, source, commit && !!dirty);
+      const { receipt, range } = await integrate(card, cwd, source, commit && !!dirty);
       save({ ...card, state: "done", receipt, previousRun: thread?.latestRun?.runId ?? null });
       back();
+      void suggestions.generate(card, range).catch(() => undefined);
       await settlement(card, true);
     });
   const move = (card: Card, to: Lane) => {
@@ -335,6 +340,8 @@ export function KanbanBoard({
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
   });
+  const newTask = editor && !cards.some((c) => c.id === editor.id);
+  const known = new Set(cards.map((c) => c.title.trim().toLowerCase()));
   const setOptions = (value: Settings) => {
     if (task) save({ ...task, settings: value });
     setCommit(false);
@@ -454,71 +461,148 @@ export function KanbanBoard({
         </p>
       )}
       {preferences || editor ? (
-        <div className="min-h-0 overflow-auto scrollbar-gutter-both">
-          <form
-            className="mx-auto grid max-w-xl gap-5 p-7"
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (preferences) setSettings({ ...preferences, target: preferences.target.trim() });
-              if (editor && editor.title.trim())
-                save({
-                  ...editor,
-                  title: editor.title.trim(),
-                  description: editor.description.trim(),
-                  settings: { ...editor.settings, target: editor.settings.target.trim() },
-                });
-              back();
-            }}
-          >
-            {editor ? (
-              <>
-                <label className="grid gap-2 text-sm">
-                  {gt`Task title`}
+        <div className="flex min-h-0 flex-1 flex-col md:flex-row">
+          {editor && newTask && (
+            <aside className="max-h-60 shrink-0 overflow-y-auto border-r bg-muted/20 p-4 md:max-h-none md:w-80">
+              <h3 className="mb-2 text-sm font-semibold">{gt`Suggested tasks`}</h3>
+              <p className="mb-4 text-xs text-muted-foreground">{gt`Click a suggestion to add it to Pending. Your draft stays open.`}</p>
+              {!suggestions.batches.length && (
+                <p className="text-xs text-muted-foreground">
+                  {suggestions.enabled
+                    ? gt`Suggestions appear after your next Kanban merge.`
+                    : gt`Suggestions are off in project defaults.`}
+                </p>
+              )}
+              {suggestions.batches.map((batch) => (
+                <section key={batch.id} className="mb-4 grid gap-2">
+                  <div className="flex items-center gap-1 text-xs text-muted-foreground">
+                    <GitBranch className="size-3 shrink-0" />
+                    <span className="truncate">
+                      {batch.target} · {batch.source}
+                    </span>
+                    <Button
+                      size="icon-sm"
+                      variant="ghost"
+                      aria-label={gt`Dismiss suggestions`}
+                      onClick={() => suggestions.dismiss(batch.id)}
+                    >
+                      <X />
+                    </Button>
+                  </div>
+                  {batch.state !== "ready" ? (
+                    <SuggestionStatus started={batch.started} failed={batch.state === "failed"} />
+                  ) : !batch.ideas.length ? (
+                    <p className="text-xs">{gt`No follow-up suggested.`}</p>
+                  ) : (
+                    batch.ideas.map((idea) => {
+                      const exists = known.has(idea.title.toLowerCase());
+                      return (
+                        <button
+                          type="button"
+                          key={idea.title}
+                          disabled={exists}
+                          className="rounded-lg border bg-background p-3 text-left text-sm hover:border-primary disabled:opacity-60"
+                          onClick={() => {
+                            save({
+                              ...editor,
+                              id: newThreadId(),
+                              ...idea,
+                              settings: { ...editor.settings, target: batch.target },
+                            });
+                          }}
+                        >
+                          <span className="font-medium">{idea.title}</span>
+                          <span className="mt-1 block text-xs text-muted-foreground">
+                            {exists ? gt`Already on board` : idea.description}
+                          </span>
+                        </button>
+                      );
+                    })
+                  )}
+                </section>
+              ))}
+            </aside>
+          )}
+          <div className="min-h-0 flex-1 overflow-auto scrollbar-gutter-both">
+            <form
+              className="mx-auto grid max-w-xl gap-5 p-7"
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (preferences) setSettings({ ...preferences, target: preferences.target.trim() });
+                if (editor && editor.title.trim())
+                  save({
+                    ...editor,
+                    title: editor.title.trim(),
+                    description: editor.description.trim(),
+                    settings: { ...editor.settings, target: editor.settings.target.trim() },
+                  });
+                back();
+              }}
+            >
+              {editor ? (
+                <>
+                  <label className="grid gap-2 text-sm">
+                    {gt`Task title`}
+                    <input
+                      ref={titleRef}
+                      autoFocus
+                      className={field}
+                      required
+                      maxLength={120}
+                      value={editor.title}
+                      onChange={(e) => setEditor({ ...editor, title: e.target.value })}
+                    />
+                  </label>
+                  <label className="grid gap-2 text-sm">
+                    {gt`Instructions for the agent`}
+                    <textarea
+                      className={field}
+                      rows={6}
+                      value={editor.description}
+                      onChange={(e) => setEditor({ ...editor, description: e.target.value })}
+                    />
+                  </label>
+                </>
+              ) : (
+                <p className="text-sm text-muted-foreground">{gt`Defaults apply to new cards in this project. Leave the destination empty to use the current branch.`}</p>
+              )}
+              {preferences && (
+                <label className="flex items-start gap-2 text-sm">
                   <input
-                    ref={titleRef}
-                    autoFocus
-                    className={field}
-                    required
-                    maxLength={120}
-                    value={editor.title}
-                    onChange={(e) => setEditor({ ...editor, title: e.target.value })}
+                    type="checkbox"
+                    className="mt-1"
+                    checked={suggestions.enabled}
+                    onChange={(e) => suggestions.setEnabled(e.target.checked)}
                   />
+                  <span>
+                    {gt`Suggest tasks after Kanban merges`}
+                    <span className="block text-xs text-muted-foreground">{gt`Sends a limited diff and the last 8 commits to GPT-6 Luna via Codex CLI. Uses your Codex quota. Changes apply immediately.`}</span>
+                  </span>
                 </label>
-                <label className="grid gap-2 text-sm">
-                  {gt`Instructions for the agent`}
-                  <textarea
-                    className={field}
-                    rows={6}
-                    value={editor.description}
-                    onChange={(e) => setEditor({ ...editor, description: e.target.value })}
-                  />
-                </label>
-              </>
-            ) : (
-              <p className="text-sm text-muted-foreground">{gt`Defaults apply to new cards in this project. Leave the destination empty to use the current branch.`}</p>
-            )}
-            <TaskSettings
-              value={preferences ?? editor!.settings}
-              branches={branches}
-              change={(value) =>
-                editor ? setEditor({ ...editor, settings: value }) : setPreferences(value)
-              }
-            />
-            {editor && (
-              <p className="text-xs text-muted-foreground">{gt`Moving this card to Implementation starts a thread with the current composer model. The destination is also the base of a new worktree.`}</p>
-            )}
-            {editor && cards.some((c) => c.id === editor.id) && (
+              )}
+              <TaskSettings
+                value={preferences ?? editor!.settings}
+                branches={branches}
+                change={(value) =>
+                  editor ? setEditor({ ...editor, settings: value }) : setPreferences(value)
+                }
+              />
+              {editor && (
+                <p className="text-xs text-muted-foreground">{gt`Moving this card to Implementation starts a thread with the current composer model. The destination is also the base of a new worktree.`}</p>
+              )}
+              {editor && cards.some((c) => c.id === editor.id) && (
+                <Button
+                  type="button"
+                  disabled={!!busy || !editor.title.trim() || !canStart}
+                  onClick={() => void launch({ ...editor, title: editor.title.trim() })}
+                >{gt`Start implementation`}</Button>
+              )}
               <Button
-                type="button"
-                disabled={!!busy || !editor.title.trim() || !canStart}
-                onClick={() => void launch({ ...editor, title: editor.title.trim() })}
-              >{gt`Start implementation`}</Button>
-            )}
-            <Button
-              type="submit"
-              disabled={!!busy || (!!editor && !editor.title.trim())}
-            >{gt`Save`}</Button>
-          </form>
+                type="submit"
+                disabled={!!busy || (!!editor && !editor.title.trim())}
+              >{gt`Save`}</Button>
+            </form>
+          </div>
         </div>
       ) : task && ref ? (
         !showDiff ? (
@@ -740,5 +824,17 @@ export function KanbanBoard({
         </div>
       )}
     </>
+  );
+}
+
+function SuggestionStatus({ started, failed }: { started: number; failed: boolean }) {
+  const gt = useGT();
+  const expired = useDeadlinePassed(started + 150000);
+  return (
+    <p className="text-xs">
+      {failed || expired
+        ? gt`Review unavailable. Check Codex CLI and sign-in on the project host.`
+        : gt`Reviewing recent commits...`}
+    </p>
   );
 }
