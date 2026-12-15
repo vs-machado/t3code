@@ -74,3 +74,21 @@ it("includes open project chats once, preserving saved cards and the actual chec
   expect(laneFor(imported, chat.latestRun)).toBe("review");
   expect(laneFor(imported, { runId: "next", status: "running" })).toBe("implementing");
 });
+
+it("uses the thread settlement and current open PR checks before the last agent turn", () => {
+  const run = { runId: "turn", status: "completed" };
+  const linked = (checksState: string, state = "open") => ({
+    source: "manual",
+    snapshot: { state, checksState },
+  });
+  const thread = { settledOverride: null, pullRequests: [linked("failing")] };
+  expect(laneFor(task, run, thread)).toBe("ci");
+  expect(laneFor(task, run, { ...thread, settledOverride: "settled" })).toBe("settled");
+  expect(
+    laneFor({ ...task, state: "done" }, run, { settledOverride: "settled", pullRequests: [] }),
+  ).toBe("settled");
+  expect(laneFor(task, run, { ...thread, pullRequests: [linked("passing")] })).toBe("review");
+  expect(laneFor(task, run, { ...thread, pullRequests: [linked("failing", "closed")] })).toBe(
+    "review",
+  );
+});

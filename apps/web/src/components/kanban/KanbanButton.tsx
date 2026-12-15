@@ -1,5 +1,8 @@
 import { CardQuestion } from "./CardQuestion";
-import { lazy, Suspense, useRef, useState } from "react";
+import { useThreadActions } from "~/hooks/useThreadActions";
+import { useOlderSettledShelf, useOlderSettledShelfGrowth } from "~/state/olderSettledShelf";
+import { useCardDrag } from "./useCardDrag";
+import { useEffect, lazy, Suspense, useRef, useState } from "react";
 import { useGT } from "gt-react";
 import { useNavigate } from "@tanstack/react-router";
 import type { ModelSelection, RuntimeMode, ThreadId } from "@t3tools/contracts";
@@ -53,7 +56,14 @@ type Props = {
   canMerge: boolean;
 };
 const empty: readonly Card[] = [];
-const dots = ["bg-slate-400", "bg-sky-500", "bg-amber-500", "bg-emerald-500"];
+const dots = [
+  "bg-slate-400",
+  "bg-sky-500",
+  "bg-amber-500",
+  "bg-destructive",
+  "bg-emerald-500",
+  "bg-muted-foreground",
+];
 
 export function KanbanButton({
   active,
@@ -106,6 +116,15 @@ export function KanbanBoard({
     settingsSchema,
   );
   const threads = useThreadShellsForProjectRefs([{ environmentId, projectId }]);
+  const { settleThread, unsettleThread } = useThreadActions();
+  const [limit, setLimit] = useState(25);
+  const older = useOlderSettledShelf({
+    scopes: [{ environmentId, projectIds: [projectId] }],
+    expanded: true,
+    visibleCount: limit,
+  });
+  const listed = threads.filter((t) => t.settledOverride === "settled" && older.isListed(t));
+  useOlderSettledShelfGrowth(older, listed);
   const byId = new Map(threads.map((t) => [t.id, t]));
   const status = useEnvironmentQuery(
     vcsEnvironment.status({ environmentId, input: { cwd: workspaceRoot } }),
@@ -128,15 +147,15 @@ export function KanbanBoard({
   const [finishing, setFinishing] = useState(false);
   const [commit, setCommit] = useState(false);
   const [showDiff, setShowDiff] = useState(false);
-  const [over, setOver] = useState<Lane | null>(null);
-  const [drag, setDrag] = useState<ThreadId | null>(null);
   const names: Record<Lane, string> = {
     pending: gt`Pending`,
     implementing: gt`Implementation`,
     review: gt`Agent turn done`,
+    ci: gt`CI failed`,
     done: gt`Completed`,
+    settled: gt`Settled`,
   };
-  const lane = (c: Card) => laneFor(c, byId.get(c.id)?.latestRun);
+  const lane = (c: Card) => laneFor(c, byId.get(c.id)?.latestRun, byId.get(c.id));
   const task = cards.find((c) => c.id === selected);
   const thread = task ? byId.get(task.id) : undefined;
   const ref = task ? { environmentId, threadId: task.id } : null;
@@ -216,6 +235,18 @@ export function KanbanBoard({
       save({ ...card, settings: { ...card.settings, target: base }, base, state: "implementing" });
       back();
     });
+  const settlement = async (card: Card, settled: boolean) => {
+    const result = await (settled ? settleThread : unsettleThread)({
+      environmentId,
+      threadId: card.id,
+    });
+    if (result._tag !== "Success")
+      throw new Error(
+        settled
+          ? gt`Could not mark this conversation as settled. Retry from Completed without merging again.`
+          : gt`Could not reopen this conversation.`,
+      );
+  };
   const finish = (card: Card) =>
     execute(card, async () => {
       if (!canMerge || !cwd || !source || lane(card) !== "review" || !card.settings.target.trim())
@@ -223,13 +254,35 @@ export function KanbanBoard({
       if (thread?.branch && thread.branch !== source)
         throw new Error(gt`The task checkout changed branches. Verify the branch in the thread.`);
       const receipt = await integrate(card, cwd, source, commit && !!dirty);
-      save({ ...card, state: "done", receipt });
+      save({ ...card, state: "done", receipt, previousRun: thread?.latestRun?.runId ?? null });
       back();
+      await settlement(card, true);
     });
   const move = (card: Card, to: Lane) => {
     const from = lane(card);
     if (from === to || busy) return;
     setError("");
+    if (from === "settled") {
+      const restore = card.state === "done" ? "done" : "review";
+      if (to !== restore && to !== "implementing") {
+        setError(gt`Reopen this conversation before moving it.`);
+        return;
+      }
+      void execute(card, async () => {
+        await settlement(card, false);
+        if (to === "implementing") inspect(card);
+      });
+      return;
+    }
+    if (to === "settled") {
+      if (from === "done") void execute(card, () => settlement(card, true));
+      else setError(gt`Complete the integration before moving this task to Settled.`);
+      return;
+    }
+    if (from === "ci" && to === "implementing") {
+      inspect(card);
+      return;
+    }
     if (from === "pending" && to === "implementing") {
       void launch(card);
       return;
@@ -250,7 +303,21 @@ export function KanbanBoard({
       gt`Start a pending task in Implementation. Wait for the turn to finish before completing it.`,
     );
   };
+  const { drag, over, begin, wasDragged } = useCardDrag(move);
   const detail = !!(task || editor || preferences);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Bind the window shortcut only while a board detail is open.
+  useEffect(() => {
+    if (!detail) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey && e.key === "Backspace") {
+        e.preventDefault();
+        e.stopPropagation();
+        if (!busy && !e.repeat) back();
+      }
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  });
   const create = () => {
     back();
     setEditor({
@@ -325,6 +392,28 @@ export function KanbanBoard({
               >
                 {showDiff ? gt`Chat` : gt`Diff`}
               </Button>
+              {lane(task) === "done" && (
+                <Button
+                  disabled={!!busy}
+                  onClick={() =>
+                    void execute(task, async () => {
+                      await settlement(task, true);
+                      back();
+                    })
+                  }
+                >{gt`Settle`}</Button>
+              )}
+              {lane(task) === "settled" && (
+                <Button
+                  disabled={!!busy}
+                  onClick={() =>
+                    void execute(task, async () => {
+                      await settlement(task, false);
+                      back();
+                    })
+                  }
+                >{gt`Reopen`}</Button>
+              )}
               {lane(task) === "review" && (
                 <Button size="sm" disabled={!!busy} onClick={() => inspect(task, true)}>
                   <Check />
@@ -530,7 +619,10 @@ export function KanbanBoard({
           </div>
         )
       ) : (
-        <div className="grid min-h-0 flex-1 gap-3 overflow-auto bg-muted/20 p-4 [grid-template-columns:repeat(4,minmax(15rem,1fr))]">
+        <div
+          data-kanban-grid=""
+          className="grid min-h-0 flex-1 gap-3 overflow-auto bg-muted/20 p-4 [grid-template-columns:repeat(6,minmax(13rem,1fr))]"
+        >
           {lanes.map((column, index) => {
             const items = cards.filter((c) => lane(c) === column);
             return (
@@ -541,19 +633,7 @@ export function KanbanBoard({
                   "flex min-h-0 flex-col gap-3 rounded-xl border bg-muted/30 p-3",
                   over === column && "border-primary bg-primary/5",
                 )}
-                onDragOver={(e) => {
-                  if (drag) {
-                    e.preventDefault();
-                    setOver(column);
-                  }
-                }}
-                onDrop={(e) => {
-                  e.preventDefault();
-                  setOver(null);
-                  setDrag(null);
-                  const c = cards.find((c) => c.id === drag);
-                  if (c) move(c, column);
-                }}
+                data-kanban-lane={column}
               >
                 <h3 className="flex items-center gap-2 text-sm font-semibold">
                   <span className={cn("size-2 rounded-full", dots[index])} />
@@ -564,24 +644,23 @@ export function KanbanBoard({
                   {items.map((c) => {
                     const t = byId.get(c.id);
                     return (
-                      <div key={c.id} className="relative shrink-0">
+                      <div
+                        key={c.id}
+                        className={cn(
+                          "relative shrink-0",
+                          drag === c.id && "rounded-lg border border-dashed border-primary/50",
+                        )}
+                      >
                         <button
                           type="button"
-                          draggable={!busy}
                           disabled={!!busy}
-                          onDragStart={(e) => {
-                            e.dataTransfer.setData("text/plain", c.id);
-                            e.dataTransfer.effectAllowed = "move";
-                            setDrag(c.id);
+                          onPointerDown={(e) => begin(e, c)}
+                          onClick={(e) => {
+                            if (e.detail === 0 || !wasDragged()) inspect(c);
                           }}
-                          onDragEnd={() => {
-                            setOver(null);
-                            setDrag(null);
-                          }}
-                          onClick={() => inspect(c)}
                           className={cn(
-                            "group w-full cursor-grab rounded-lg border bg-background p-3 text-left shadow-sm hover:border-primary/50 active:cursor-grabbing",
-                            drag === c.id && "opacity-50",
+                            "group w-full touch-none select-none cursor-grab rounded-lg border bg-background p-3 text-left shadow-sm hover:border-primary/50 active:cursor-grabbing",
+                            drag === c.id && "opacity-0",
                           )}
                         >
                           <span className="flex items-center gap-2 text-sm font-medium wrap-anywhere">
@@ -615,7 +694,7 @@ export function KanbanBoard({
                             </span>
                           )}
                         </button>
-                        {t?.hasPendingUserInput && (
+                        {drag !== c.id && t?.hasPendingUserInput && (
                           <CardQuestion
                             threadRef={{ environmentId, threadId: c.id }}
                             disabled={!canStart || !!busy}
@@ -624,6 +703,19 @@ export function KanbanBoard({
                       </div>
                     );
                   })}
+                  {column === "settled" &&
+                    (older.failed || older.loading || older.unloadedCount(threads) > 0) && (
+                      <Button
+                        variant="ghost"
+                        disabled={older.loading}
+                        onClick={() => {
+                          if (older.failed) older.retry();
+                          else setLimit(Math.max(limit, listed.length) + 25);
+                        }}
+                      >
+                        {older.failed ? gt`Retry` : older.loading ? gt`Loading?` : gt`Show more`}
+                      </Button>
+                    )}
                   {column === "pending" && (
                     <Button
                       variant="ghost"

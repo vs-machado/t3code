@@ -7,7 +7,8 @@ import {
 } from "@t3tools/contracts";
 import { newMessageId } from "~/lib/utils";
 
-export const lanes = ["pending", "implementing", "review", "done"] as const;
+const savedStates = ["pending", "implementing", "review", "done"] as const;
+export const lanes = ["pending", "implementing", "review", "ci", "done", "settled"] as const;
 export type Lane = (typeof lanes)[number];
 export const settingsSchema = Schema.Struct({
   target: Schema.String,
@@ -22,7 +23,7 @@ export const cardSchema = Schema.Struct({
   title: Schema.String,
   description: Schema.String,
   settings: settingsSchema,
-  state: Schema.Literals(lanes),
+  state: Schema.Literals(savedStates),
   base: Schema.String,
   previousRun: Schema.NullOr(Schema.String),
   receipt: Schema.String,
@@ -31,8 +32,29 @@ export type Card = typeof cardSchema.Type;
 export const boardSchema = Schema.Array(cardSchema);
 
 type Run = { runId: string; status: string };
-export function laneFor(card: Card, run: Run | null | undefined): Lane {
-  if (card.state === "done") return "done";
+export function laneFor(
+  card: Card,
+  run: Run | null | undefined,
+  thread?: {
+    settledOverride: string | null;
+    pullRequests: readonly {
+      source: string;
+      snapshot: { state: string; checksState?: string | null | undefined } | null;
+    }[];
+  },
+): Lane {
+  if (thread?.settledOverride === "settled") return "settled";
+  if (
+    thread?.pullRequests.some(
+      (pr) =>
+        pr.source !== "stack-dismissed" &&
+        pr.snapshot?.state === "open" &&
+        pr.snapshot.checksState === "failing",
+    )
+  )
+    return "ci";
+  if (card.state === "done" && (!run || !card.previousRun || run.runId === card.previousRun))
+    return "done";
   if (!run) return card.state;
   if (run.runId === card.previousRun && card.state === "implementing") return "implementing";
   return ["completed", "failed", "cancelled", "interrupted", "rolled_back"].includes(run.status)

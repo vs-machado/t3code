@@ -46,6 +46,7 @@ if test "$KANBAN_MODE" = github; then
   fi
   test "$(gh pr view "$pr" --repo "$repo" --json headRefOid --jq .headRefOid)" = "$head" || fail pr-head
   test "$(gh pr view "$pr" --repo "$repo" --json baseRefName --jq .baseRefName)" = "$dst" || fail pr-head
+  echo "BOARD_PR $(gh pr view "$pr" --repo "$repo" --json url --jq .url)"
   gh pr merge "$pr" --repo "$repo" --rebase --match-head-commit "$head" || fail merge
   test "$(gh pr view "$pr" --repo "$repo" --json state --jq .state)" = MERGED || fail queued
   echo "BOARD_OK GitHub $src -> $dst"

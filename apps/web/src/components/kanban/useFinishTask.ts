@@ -1,4 +1,5 @@
-﻿import { useGT } from "gt-react";
+import { usePullRequestLinking } from "~/hooks/usePullRequestLinking";
+import { useGT } from "gt-react";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { randomUUID } from "~/lib/utils";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -8,6 +9,7 @@ import { finishCommand, finishEnv } from "./finish";
 
 export function useFinishTask(environmentId: EnvironmentId) {
   const gt = useGT();
+  const links = usePullRequestLinking(environmentId);
   const open = useAtomCommand(terminalEnvironment.open, { reportFailure: false });
   const write = useAtomCommand(terminalEnvironment.write, { reportFailure: false });
   const close = useAtomCommand(terminalEnvironment.close, { reportFailure: false });
@@ -47,11 +49,22 @@ export function useFinishTask(environmentId: EnvironmentId) {
         input: { ...session, data: finishCommand + "\recho BOARD_EXIT\r" },
       });
       if (sent._tag === "Failure") throw new Error(failed);
+      let linked = false;
       for (let n = 0; n < 90; n++) {
         await new Promise((resolve) => setTimeout(resolve, n < 5 ? 500 : 1000));
         const snapshot = await open({ environmentId, input });
         if (snapshot._tag === "Failure") throw new Error(failed);
         const output = snapshot.value.history.replace(/\u001b\[[0-9;?]*[a-zA-Z]/g, "");
+        const url = output.match(
+          /^BOARD_PR (https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+)\s*$/m,
+        )?.[1];
+        if (card.settings.github && url && !linked && links.canLink(url)) {
+          linked = true;
+          // Merge confirmation remains authoritative even if this server cannot attach the PR.
+          await links
+            .changeLink({ environmentId, threadId: card.id }, url, true)
+            .catch(() => undefined);
+        }
         const failure = output.match(/^BOARD_ERROR ([\w-]+)/m)?.[1];
         if (failure)
           throw new Error(
