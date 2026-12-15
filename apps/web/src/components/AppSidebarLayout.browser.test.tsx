@@ -22,6 +22,28 @@ vi.mock(import("./Sidebar"), () => ({ default: (() => null) as never }));
 import { AppSidebarLayout } from "./AppSidebarLayout";
 
 describe("sidebar toggle shortcut", () => {
+  it("places the thread sidebar after a resized left panel", async () => {
+    await page.viewport(1440, 900);
+    await using screen = await render(
+      <AppSidebarLayout>
+        <main className="flex-1" />
+      </AppSidebarLayout>,
+    );
+    const dock = screen.container.querySelector<HTMLElement>("[data-panel-dock]")!;
+    const sidebar = screen.container.querySelector<HTMLElement>("[data-app-sidebar]")!;
+    const main = screen.container.querySelector("main")!;
+    for (const width of [410, 525, 0]) {
+      dock.style.width = width + "px";
+      await vi.waitFor(() => {
+        expect(dock.getBoundingClientRect().left).toBeCloseTo(0, 0);
+        expect(sidebar.getBoundingClientRect().left).toBeCloseTo(width, 0);
+        expect(main.getBoundingClientRect().left).toBeCloseTo(
+          sidebar.getBoundingClientRect().right,
+          0,
+        );
+      });
+    }
+  });
   it("leaves the key to a focused terminal when its rule excludes terminalFocus", async () => {
     await page.viewport(1280, 800);
     using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
