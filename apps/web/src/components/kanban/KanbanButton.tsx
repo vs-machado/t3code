@@ -1,4 +1,5 @@
-﻿import { lazy, Suspense, useRef, useState } from "react";
+import { CardQuestion } from "./CardQuestion";
+import { lazy, Suspense, useRef, useState } from "react";
 import { useGT } from "gt-react";
 import { useNavigate } from "@tanstack/react-router";
 import type { ModelSelection, RuntimeMode, ThreadId } from "@t3tools/contracts";
@@ -10,14 +11,13 @@ import {
   Columns3,
   GitBranch,
   Plus,
-  Send,
   Settings2,
   ExternalLink,
   LoaderCircle,
   ChevronRight,
 } from "lucide-react";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
-import { newMessageId, newThreadId, cn } from "~/lib/utils";
+import { newThreadId, cn } from "~/lib/utils";
 import { useThreadShellsForProjectRefs } from "~/state/entities";
 import { useOrchestrationCommand } from "~/state/use-orchestration-command";
 import { threadEnvironment } from "~/state/threads";
@@ -26,7 +26,7 @@ import { useEnvironmentQuery } from "~/state/query";
 import { buildThreadRouteParams } from "~/threadRoutes";
 import { useDiffPanelStore } from "~/diffPanelStore";
 import { Button } from "../ui/button";
-import { Dialog, DialogPopup, DialogTitle } from "../ui/dialog";
+
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import {
   boardSchema,
@@ -42,6 +42,7 @@ import {
 import { TaskSettings, field } from "./TaskSettings";
 import { useFinishTask } from "./useFinishTask";
 
+const TaskChat = lazy(() => import("../workflows/WorkflowThreadPane"));
 const DiffPanel = lazy(() => import("../DiffPanel"));
 type Props = {
   project: EnvironmentProject;
@@ -53,64 +54,47 @@ type Props = {
 const empty: readonly Card[] = [];
 const dots = ["bg-slate-400", "bg-sky-500", "bg-amber-500", "bg-emerald-500"];
 
-export function KanbanButton(props: Props) {
+export function KanbanButton({
+  active,
+  toggle,
+  disabled,
+}: {
+  active: boolean;
+  toggle: () => void;
+  disabled: boolean;
+}) {
   const gt = useGT();
-  const [open, setOpen] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const key = JSON.stringify([props.project.environmentId, props.project.id]);
+  const label = active ? gt`Return to chat` : gt`Open Kanban`;
   return (
-    <>
-      <SharedTooltipTrigger
-        label={gt`Project Kanban`}
-        render={
-          <Button
-            className="mr-2 [-webkit-app-region:no-drag]"
-            variant="ghost"
-            size="compact"
-            aria-label={gt`Open Kanban`}
-            onClick={() => setOpen(true)}
-          >
-            <Columns3 />
-            <span className="hidden lg:inline">{gt`Kanban`}</span>
-          </Button>
-        }
-      />
-      <Dialog
-        open={open}
-        onOpenChange={(next) => {
-          if (!busy) setOpen(next);
-        }}
-      >
-        <DialogPopup
-          bottomStickOnMobile={false}
-          showCloseButton={!busy}
-          className="h-[92dvh] max-w-none overflow-hidden"
+    <SharedTooltipTrigger
+      label={label}
+      render={
+        <Button
+          className="[-webkit-app-region:no-drag]"
+          variant={active ? "outline" : "ghost"}
+          size="icon-sm"
+          aria-label={label}
+          aria-pressed={active}
+          disabled={disabled}
+          onClick={toggle}
         >
-          {open && (
-            <Board
-              {...props}
-              key={key}
-              storageKey={"t3:kanban:v1:" + key}
-              close={() => setOpen(false)}
-              lock={setBusy}
-            />
-          )}
-        </DialogPopup>
-      </Dialog>
-    </>
+          {active ? <ArrowLeft /> : <Columns3 />}
+        </Button>
+      }
+    />
   );
 }
 
-function Board({
+export function KanbanBoard({
   project,
   readModel,
   runtimeMode,
   canStart,
   canMerge,
-  storageKey,
   close,
   lock,
-}: Props & { storageKey: string; close: () => void; lock: (busy: boolean) => void }) {
+}: Props & { close: () => void; lock: (busy: boolean) => void }) {
+  const storageKey = "t3:kanban:v1:" + JSON.stringify([project.environmentId, project.id]);
   const gt = useGT();
   const navigate = useNavigate();
   const { environmentId, id: projectId, workspaceRoot } = project;
@@ -141,7 +125,7 @@ function Board({
   const [selected, setSelected] = useState<ThreadId | null>(null);
   const [finishing, setFinishing] = useState(false);
   const [commit, setCommit] = useState(false);
-  const [prompt, setPrompt] = useState("");
+  const [showDiff, setShowDiff] = useState(false);
   const [over, setOver] = useState<Lane | null>(null);
   const [drag, setDrag] = useState<ThreadId | null>(null);
   const names: Record<Lane, string> = {
@@ -174,7 +158,7 @@ function Board({
     setEditor(null);
     setPreferences(null);
     setError("");
-    setPrompt("");
+    setShowDiff(false);
     setFinishing(false);
     setCommit(false);
   };
@@ -184,11 +168,13 @@ function Board({
       setEditor(card);
       return;
     }
-    useDiffPanelStore
-      .getState()
-      .selectBranchBaseRef({ environmentId, threadId: card.id }, card.base || null);
+    if (finish)
+      useDiffPanelStore
+        .getState()
+        .selectBranchBaseRef({ environmentId, threadId: card.id }, card.base || null);
     setSelected(card.id);
     setFinishing(finish);
+    setShowDiff(finish);
   };
   const execute = async (card: Card, action: () => Promise<void>) => {
     if (pending.current) return;
@@ -226,34 +212,6 @@ function Board({
       });
       if (result._tag === "Failure") throw squashAtomCommandFailure(result);
       save({ ...card, settings: { ...card.settings, target: base }, base, state: "implementing" });
-      back();
-    });
-  const resume = (card: Card) =>
-    execute(card, async () => {
-      if (!thread || !prompt.trim() || !canStart || !cwd) return;
-      const result = await start({
-        environmentId,
-        input: {
-          threadId: card.id,
-          message: {
-            messageId: newMessageId(),
-            role: "user",
-            text: prompt.trim(),
-            attachments: [],
-          },
-          runtimeMode: thread.runtimeMode,
-          interactionMode: "default",
-          createdAt: new Date().toISOString(),
-          dispatchMode: "start",
-        },
-      });
-      if (result._tag === "Failure") throw squashAtomCommandFailure(result);
-      save({
-        ...card,
-        state: "implementing",
-        previousRun: thread.latestRun?.runId ?? null,
-        receipt: "",
-      });
       back();
     });
   const finish = (card: Card) =>
@@ -311,7 +269,7 @@ function Board({
   };
   return (
     <>
-      <header className="flex shrink-0 items-center gap-3 border-b py-3 pl-5 pr-14">
+      <header className="flex shrink-0 items-center gap-3 border-b px-4 py-2 overflow-x-auto">
         {detail ? (
           <Button
             aria-label={gt`Back to board`}
@@ -325,12 +283,12 @@ function Board({
         ) : (
           <Columns3 className="size-5" />
         )}
-        <DialogTitle className="min-w-0">
+        <h2 className="min-w-0 text-sm font-semibold">
           <span className="block truncate">
             {task?.title ??
               (preferences ? gt`Project defaults` : editor ? gt`Pending task` : gt`Kanban`)}
           </span>
-        </DialogTitle>
+        </h2>
         <span className="truncate text-xs text-muted-foreground">{project.title}</span>
         <div className="ml-auto flex items-center gap-2">
           {busy && <LoaderCircle className="size-4 animate-spin" />}
@@ -349,6 +307,28 @@ function Board({
                 <Plus />
                 {gt`New task`}
               </Button>
+            </>
+          )}
+          {task && ref && thread && !finishing && (
+            <>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={!!busy}
+                onClick={() => {
+                  if (!showDiff)
+                    useDiffPanelStore.getState().selectBranchBaseRef(ref, task.base || null);
+                  setShowDiff(!showDiff);
+                }}
+              >
+                {showDiff ? gt`Chat` : gt`Diff`}
+              </Button>
+              {lane(task) === "review" && (
+                <Button size="sm" disabled={!!busy} onClick={() => inspect(task, true)}>
+                  <Check />
+                  {gt`Complete`}
+                </Button>
+              )}
             </>
           )}
           {task && ref && thread && (
@@ -444,124 +424,109 @@ function Board({
           </form>
         </div>
       ) : task && ref ? (
-        <div className="flex min-h-0 flex-1 flex-col md:flex-row">
-          <aside className="flex max-h-80 shrink-0 flex-col gap-4 overflow-y-auto border-r p-4 md:max-h-none md:w-80">
-            <div className="text-xs font-medium text-muted-foreground">
-              {names[lane(task)]} · {thread?.latestRun?.status}
-            </div>
-            <p className="text-sm whitespace-pre-wrap wrap-anywhere">
-              {task.description || task.title}
-            </p>
-            <div className="rounded-lg border bg-muted/30 p-3 text-xs break-all">
-              <GitBranch className="mr-1 inline size-3" />
-              {source ?? thread?.branch} → {task.settings.target}
-              <div className="mt-1 text-muted-foreground">{cwd}</div>
-            </div>
-            {task.receipt && <p className="text-xs text-foreground">{task.receipt}</p>}
-            {thread && (thread.hasPendingApprovals || thread.hasPendingUserInput) && (
-              <p className="text-xs text-muted-foreground">{gt`Open the thread to answer the agent’s request.`}</p>
-            )}
-            {finishing ? (
-              <>
-                <TaskSettings
-                  locked
-                  value={task.settings}
-                  change={setOptions}
-                  branches={branches}
-                />
-                {dirty && (
-                  <label className="flex gap-2 text-sm">
-                    <input
-                      type="checkbox"
-                      checked={commit}
-                      onChange={(e) => setCommit(e.target.checked)}
-                    />
-                    {gt`Commit all changes in this checkout, including new files, using the task title.`}
-                  </label>
-                )}
-                <p className="text-xs text-muted-foreground">
-                  {task.settings.github
-                    ? gt`Push to origin, open or reuse a pull request and rebase merge on GitHub.`
-                    : source === task.settings.target
-                      ? gt`Already on the destination. No rebase is needed.`
-                      : gt`Replay the task commits onto the local destination and advance it without a merge commit.`}
-                </p>
-                {!canMerge && (
-                  <p className="text-xs text-destructive">{gt`Terminal and Git write access are required.`}</p>
-                )}
-                <Button
-                  disabled={
-                    !!busy ||
-                    !source ||
-                    !canMerge ||
-                    !task.settings.target.trim() ||
-                    (!!dirty && !commit) ||
-                    lane(task) !== "review"
-                  }
-                  onClick={() => void finish(task)}
-                >
-                  <GitBranch />
-                  {task.settings.github
-                    ? gt`Push and merge PR`
-                    : task.settings.push
-                      ? gt`Complete and push`
-                      : gt`Complete locally`}
-                </Button>
-                <Button
-                  variant="outline"
-                  disabled={!!busy}
-                  onClick={() => setFinishing(false)}
-                >{gt`Cancel`}</Button>
-              </>
-            ) : (
-              <>
-                {lane(task) !== "implementing" && (
-                  <>
-                    <label className="grid gap-2 text-sm">
-                      {gt`Next prompt`}
-                      <textarea
-                        rows={4}
-                        className={field}
-                        value={prompt}
-                        onChange={(e) => setPrompt(e.target.value)}
+        !showDiff ? (
+          <Suspense fallback={<LoaderCircle className="m-auto animate-spin" />}>
+            <TaskChat key={task.id} threadRef={ref} viaEnvironmentId={environmentId} />
+          </Suspense>
+        ) : (
+          <div className="flex min-h-0 flex-1 flex-col md:flex-row">
+            <aside className="flex max-h-80 shrink-0 flex-col gap-4 overflow-y-auto border-r p-4 md:max-h-none md:w-80">
+              <div className="text-xs font-medium text-muted-foreground">
+                {names[lane(task)]} · {thread?.latestRun?.status}
+              </div>
+              <p className="text-sm whitespace-pre-wrap wrap-anywhere">
+                {task.description || task.title}
+              </p>
+              <div className="rounded-lg border bg-muted/30 p-3 text-xs break-all">
+                <GitBranch className="mr-1 inline size-3" />
+                {source ?? thread?.branch} → {task.settings.target}
+                <div className="mt-1 text-muted-foreground">{cwd}</div>
+              </div>
+              {task.receipt && <p className="text-xs text-foreground">{task.receipt}</p>}
+              {thread && (thread.hasPendingApprovals || thread.hasPendingUserInput) && (
+                <p className="text-xs text-muted-foreground">{gt`Open the thread to answer the agent’s request.`}</p>
+              )}
+              {finishing ? (
+                <>
+                  <TaskSettings
+                    locked
+                    value={task.settings}
+                    change={setOptions}
+                    branches={branches}
+                  />
+                  {dirty && (
+                    <label className="flex gap-2 text-sm">
+                      <input
+                        type="checkbox"
+                        checked={commit}
+                        onChange={(e) => setCommit(e.target.checked)}
                       />
+                      {gt`Commit all changes in this checkout, including new files, using the task title.`}
                     </label>
-                    <Button
-                      variant="outline"
-                      disabled={!!busy || !prompt.trim() || !canStart || !cwd}
-                      onClick={() => void resume(task)}
-                    >
-                      <Send />
-                      {gt`Continue in this thread`}
-                    </Button>
-                  </>
-                )}
-                {lane(task) === "review" && (
-                  <Button disabled={!!busy} onClick={() => setFinishing(true)}>
-                    <Check />
-                    {gt`Review and complete`}
+                  )}
+                  <p className="text-xs text-muted-foreground">
+                    {task.settings.github
+                      ? gt`Push to origin, open or reuse a pull request and rebase merge on GitHub.`
+                      : source === task.settings.target
+                        ? gt`Already on the destination. No rebase is needed.`
+                        : gt`Replay the task commits onto the local destination and advance it without a merge commit.`}
+                  </p>
+                  {!canMerge && (
+                    <p className="text-xs text-destructive">{gt`Terminal and Git write access are required.`}</p>
+                  )}
+                  <Button
+                    disabled={
+                      !!busy ||
+                      !source ||
+                      !canMerge ||
+                      !task.settings.target.trim() ||
+                      (!!dirty && !commit) ||
+                      lane(task) !== "review"
+                    }
+                    onClick={() => void finish(task)}
+                  >
+                    <GitBranch />
+                    {task.settings.github
+                      ? gt`Push and merge PR`
+                      : task.settings.push
+                        ? gt`Complete and push`
+                        : gt`Complete locally`}
                   </Button>
-                )}
-              </>
-            )}
-          </aside>
-          <div className="min-h-0 min-w-0 flex-1">
-            {cwd ? (
-              <Suspense fallback={<LoaderCircle className="m-auto animate-spin" />}>
-                <DiffPanel
-                  kanban
-                  mode="embedded"
-                  threadRef={ref}
-                  composerDraftTarget={ref}
-                  workspaceMutationId={thread?.updatedAt ?? null}
-                  visible
-                />
-              </Suspense>
-            ) : (
-              <p className="p-6 text-sm text-muted-foreground">{gt`Waiting for the task checkout. Open the thread to check its status.`}</p>
-            )}
+                  <Button
+                    variant="outline"
+                    disabled={!!busy}
+                    onClick={() => setFinishing(false)}
+                  >{gt`Cancel`}</Button>
+                </>
+              ) : (
+                <>
+                  {lane(task) === "review" && (
+                    <Button disabled={!!busy} onClick={() => setFinishing(true)}>
+                      <Check />
+                      {gt`Review and complete`}
+                    </Button>
+                  )}
+                </>
+              )}
+            </aside>
+            <div className="min-h-0 min-w-0 flex-1">
+              {cwd ? (
+                <Suspense fallback={<LoaderCircle className="m-auto animate-spin" />}>
+                  <DiffPanel
+                    kanban
+                    mode="embedded"
+                    threadRef={ref}
+                    composerDraftTarget={ref}
+                    workspaceMutationId={thread?.updatedAt ?? null}
+                    visible
+                  />
+                </Suspense>
+              ) : (
+                <p className="p-6 text-sm text-muted-foreground">{gt`Waiting for the task checkout. Open the thread to check its status.`}</p>
+              )}
+            </div>
           </div>
-        </div>
+        )
       ) : (
         <div className="grid min-h-0 flex-1 gap-3 overflow-auto bg-muted/20 p-4 [grid-template-columns:repeat(4,minmax(15rem,1fr))]">
           {lanes.map((column, index) => {
@@ -597,55 +562,64 @@ function Board({
                   {items.map((c) => {
                     const t = byId.get(c.id);
                     return (
-                      <button
-                        type="button"
-                        key={c.id}
-                        draggable={!busy}
-                        disabled={!!busy}
-                        onDragStart={(e) => {
-                          e.dataTransfer.setData("text/plain", c.id);
-                          e.dataTransfer.effectAllowed = "move";
-                          setDrag(c.id);
-                        }}
-                        onDragEnd={() => {
-                          setOver(null);
-                          setDrag(null);
-                        }}
-                        onClick={() => inspect(c)}
-                        className={cn(
-                          "group shrink-0 cursor-grab rounded-lg border bg-background p-3 text-left shadow-sm hover:border-primary/50 active:cursor-grabbing",
-                          drag === c.id && "opacity-50",
-                        )}
-                      >
-                        <span className="flex items-center gap-2 text-sm font-medium wrap-anywhere">
-                          {c.title}
-                          {busy === c.id ? (
-                            <LoaderCircle className="ml-auto size-4 animate-spin" />
-                          ) : (
-                            <ChevronRight className="ml-auto size-4 shrink-0 text-muted-foreground" />
+                      <div key={c.id} className="relative shrink-0">
+                        <button
+                          type="button"
+                          draggable={!busy}
+                          disabled={!!busy}
+                          onDragStart={(e) => {
+                            e.dataTransfer.setData("text/plain", c.id);
+                            e.dataTransfer.effectAllowed = "move";
+                            setDrag(c.id);
+                          }}
+                          onDragEnd={() => {
+                            setOver(null);
+                            setDrag(null);
+                          }}
+                          onClick={() => inspect(c)}
+                          className={cn(
+                            "group w-full cursor-grab rounded-lg border bg-background p-3 text-left shadow-sm hover:border-primary/50 active:cursor-grabbing",
+                            drag === c.id && "opacity-50",
                           )}
-                        </span>
-                        {c.description && (
-                          <span className="mt-2 line-clamp-3 text-xs leading-relaxed text-muted-foreground wrap-anywhere">
-                            {c.description}
+                        >
+                          <span className="flex items-center gap-2 text-sm font-medium wrap-anywhere">
+                            {c.title}
+                            {t?.hasPendingUserInput ? (
+                              <span className="ml-auto size-5 shrink-0" />
+                            ) : busy === c.id ? (
+                              <LoaderCircle className="ml-auto size-4 animate-spin" />
+                            ) : (
+                              <ChevronRight className="ml-auto size-4 shrink-0 text-muted-foreground" />
+                            )}
                           </span>
+                          {c.description && (
+                            <span className="mt-2 line-clamp-3 text-xs leading-relaxed text-muted-foreground wrap-anywhere">
+                              {c.description}
+                            </span>
+                          )}
+                          <span className="mt-3 flex items-center gap-1 truncate text-xs text-muted-foreground">
+                            <GitBranch className="size-3 shrink-0" />
+                            <span className="truncate">
+                              {t?.branch ??
+                                (c.settings.worktree ? gt`New worktree` : gt`Shared checkout`)}{" "}
+                              → {c.settings.target || current}
+                            </span>
+                          </span>
+                          {t && (
+                            <span className="mt-2 block text-xs text-muted-foreground">
+                              {t.hasPendingApprovals || t.hasPendingUserInput
+                                ? gt`Input needed`
+                                : t.latestRun?.status}
+                            </span>
+                          )}
+                        </button>
+                        {t?.hasPendingUserInput && (
+                          <CardQuestion
+                            threadRef={{ environmentId, threadId: c.id }}
+                            disabled={!canStart || !!busy}
+                          />
                         )}
-                        <span className="mt-3 flex items-center gap-1 truncate text-xs text-muted-foreground">
-                          <GitBranch className="size-3 shrink-0" />
-                          <span className="truncate">
-                            {t?.branch ??
-                              (c.settings.worktree ? gt`New worktree` : gt`Shared checkout`)}{" "}
-                            → {c.settings.target || current}
-                          </span>
-                        </span>
-                        {t && (
-                          <span className="mt-2 block text-xs text-muted-foreground">
-                            {t.hasPendingApprovals || t.hasPendingUserInput
-                              ? gt`Input needed`
-                              : t.latestRun?.status}
-                          </span>
-                        )}
-                      </button>
+                      </div>
                     );
                   })}
                   {column === "pending" && (
