@@ -1,5 +1,7 @@
 import { randomUUID } from "~/lib/utils";
-import type { EnvironmentId } from "@t3tools/contracts";
+import { useDiffPanelStore } from "~/diffPanelStore";
+import { useRightPanelStore } from "~/rightPanelStore";
+import type { ScopedThreadRef } from "@t3tools/contracts";
 import { useEffect, useEffectEvent, useState } from "react";
 import { useGT } from "gt-react";
 import { GitGraph, RefreshCw, X } from "lucide-react";
@@ -8,7 +10,7 @@ import { useAtomCommand } from "~/state/use-atom-command";
 import { Button } from "./ui/button";
 import { graphCommand, graphLimit, graphRows, parseGraph, type GraphCommit } from "./graphHistory";
 
-export type GraphTarget = { environmentId: EnvironmentId; threadId: string; cwd: string };
+export type GraphTarget = ScopedThreadRef & { cwd: string };
 const colors = ["#38a1db", "#d69136", "#21b589", "#b77ce8", "#e46d89"];
 const color = (lane: number) => colors[lane % colors.length];
 const x = (lane: number) => 10 + lane * 13;
@@ -22,7 +24,12 @@ export function LocalGraph({ target, close }: { target: GraphTarget; close: () =
   const [branch, setBranch] = useState("");
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState(false);
-  const [selected, setSelected] = useState("");
+  const openCommit = (sha: string) => {
+    const ref = { environmentId: target.environmentId, threadId: target.threadId };
+    useDiffPanelStore.getState().selectCommit(ref, sha, null);
+    useRightPanelStore.getState().open(ref, "diff");
+    close();
+  };
   const load = async () => {
     const { environmentId, threadId, cwd } = target;
     const session = { threadId, terminalId: "graph-" + randomUUID() };
@@ -117,10 +124,9 @@ export function LocalGraph({ target, close }: { target: GraphTarget; close: () =
         {rows.map(({ commit: c, lane, incoming, edges }) => (
           <button
             key={c.hash}
-            className="flex h-12 w-full items-center gap-2 px-2 text-left hover:bg-muted aria-pressed:bg-muted"
-            aria-pressed={selected === c.hash}
-            aria-label={c.subject}
-            onClick={() => setSelected(selected === c.hash ? "" : c.hash)}
+            className="flex h-12 w-full items-center gap-2 px-2 text-left hover:bg-muted"
+            aria-label={gt`Open diff for ${{ sha: c.hash.slice(0, 8) }} ? ${{ subject: c.subject }}`}
+            onClick={() => openCommit(c.hash)}
           >
             <svg aria-hidden width={width} height={48} className="shrink-0 overflow-visible">
               {incoming && <path d={`M${x(lane)} 0v24`} stroke={color(lane)} strokeWidth="2" />}
@@ -159,17 +165,6 @@ export function LocalGraph({ target, close }: { target: GraphTarget; close: () =
           </button>
         ))}
       </div>
-      {commits
-        .filter((c) => c.hash === selected)
-        .map((c) => (
-          <div key={c.hash} className="select-text border-t p-3 text-xs break-all">
-            <strong>{c.subject}</strong>
-            <p>
-              {c.author} · {new Date(c.time).toLocaleString()}
-            </p>
-            <code>{c.hash}</code>
-          </div>
-        ))}
       <div className="mt-auto border-t px-3 py-2 text-xs text-muted-foreground">{gt`Local history · up to ${{ count: graphLimit }} commits`}</div>
     </section>
   );
