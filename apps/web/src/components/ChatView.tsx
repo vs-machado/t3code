@@ -4707,6 +4707,7 @@ export default function ChatView(props: ChatViewProps) {
       {rightPanelPresent && activeThreadRef && !embedded ? (
         <ChatRightPanel
           ref={rightPanelTabsRef}
+          graphTarget={gitCwd && canOperateTerminal ? { ...activeThreadRef, cwd: gitCwd } : null}
           sheet={shouldUsePlanSidebarSheet}
           workspaceLayoutElement={workspaceLayoutElement}
           widthStorageKey={`t3code:preview-panel-width:${activeThreadKey}`}

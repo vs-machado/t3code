@@ -1,3 +1,5 @@
+import { LocalGraph, type GraphTarget } from "./LocalGraph";
+import { GitGraph } from "lucide-react";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { contextMenuSourceOf } from "../contextMenuSource";
 import {
@@ -153,6 +155,7 @@ export interface RightPanelTabsProps {
   widthStorageKey?: string;
   defaultWidth?: number;
   inlineSize?: PreviewPanelInlineSize;
+  graphTarget?: GraphTarget | null;
   dockControls?: ReactNode;
   layoutControls?: ReactNode;
   selectionScope?: string | null;
@@ -1303,6 +1306,14 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
   const { resolvedTheme } = useTheme();
   const tabListRef = useRef<HTMLDivElement>(null);
   const addSurfaceTriggerRef = useRef<HTMLButtonElement>(null);
+  const [graphScope, setGraphScope] = useState<string | null>(null);
+  const scope = JSON.stringify([
+    props.selectionScope,
+    props.activeSurfaceId,
+    props.graphTarget?.cwd,
+  ]);
+  const showGraph = graphScope === scope && !!props.graphTarget;
+  if (graphScope !== null && !showGraph) setGraphScope(null);
   const [renamingDevice, setRenamingDevice] = useState<string | null>(null);
   const [selection, setSelection] = useState<{
     scope: RightPanelTabsProps["selectionScope"];
@@ -1764,7 +1775,11 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
         )}
         data-right-panel-tabbar
       >
-        <div ref={attachTabStrip} className="flex h-full min-w-0 flex-1 items-center gap-1">
+        <div
+          onPointerDownCapture={() => setGraphScope(null)}
+          ref={attachTabStrip}
+          className="flex h-full min-w-0 flex-1 items-center gap-1"
+        >
           <ScrollArea
             radius="none"
             hideScrollbars
@@ -1974,6 +1989,23 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
             </div>
           ) : null}
         </div>
+        {props.graphTarget && (
+          <SharedTooltipTrigger
+            label={gt`Git Graph`}
+            render={
+              <Button
+                variant="ghost"
+                size="icon-xs"
+                className="shrink-0 [-webkit-app-region:no-drag]"
+                aria-label={gt`Git Graph`}
+                aria-pressed={showGraph}
+                onClick={() => setGraphScope(showGraph ? null : scope)}
+              >
+                <GitGraph />
+              </Button>
+            }
+          />
+        )}
         {props.dockControls}
         {props.layoutControls}
         {ownsDesktopTitleBar && !props.inlineSize?.dockLeft && !props.layoutControls ? (
@@ -1986,7 +2018,13 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
           />
         ) : null}
       </div>
-      <div className="flex min-h-0 flex-1 flex-col" data-right-panel-surface-content>
+      {showGraph && props.graphTarget && (
+        <LocalGraph target={props.graphTarget} close={() => setGraphScope(null)} />
+      )}
+      <div
+        className={showGraph ? "hidden" : "flex min-h-0 flex-1 flex-col"}
+        data-right-panel-surface-content
+      >
         {props.activeSurfaceId === null ? (
           <RightPanelEmptyState
             open={props.open ?? true}
