@@ -1,0 +1,88 @@
+﻿import * as Schema from "effect/Schema";
+import {
+  ThreadId,
+  type ModelSelection,
+  type ProjectId,
+  type RuntimeMode,
+} from "@t3tools/contracts";
+import { newMessageId } from "~/lib/utils";
+
+export const lanes = ["pending", "implementing", "review", "done"] as const;
+export type Lane = (typeof lanes)[number];
+export const settingsSchema = Schema.Struct({
+  target: Schema.String,
+  worktree: Schema.Boolean,
+  push: Schema.Boolean,
+  github: Schema.Boolean,
+});
+export type Settings = typeof settingsSchema.Type;
+export const defaults: Settings = { target: "", worktree: true, push: false, github: false };
+export const cardSchema = Schema.Struct({
+  id: ThreadId,
+  title: Schema.String,
+  description: Schema.String,
+  settings: settingsSchema,
+  state: Schema.Literals(lanes),
+  base: Schema.String,
+  previousRun: Schema.NullOr(Schema.String),
+  receipt: Schema.String,
+});
+export type Card = typeof cardSchema.Type;
+export const boardSchema = Schema.Array(cardSchema);
+
+type Run = { runId: string; status: string };
+export function laneFor(card: Card, run: Run | null | undefined): Lane {
+  if (card.state === "done") return "done";
+  if (!run) return card.state;
+  if (run.runId === card.previousRun && card.state === "implementing") return "implementing";
+  return ["completed", "failed", "cancelled", "interrupted", "rolled_back"].includes(run.status)
+    ? "review"
+    : "implementing";
+}
+
+export function launchInput(
+  card: Card,
+  project: { id: ProjectId; workspaceRoot: string },
+  modelSelection: ModelSelection,
+  runtimeMode: RuntimeMode,
+  base: string,
+  current: string | null,
+) {
+  const createdAt = new Date().toISOString();
+  const interactionMode = "default" as const;
+  return {
+    threadId: card.id,
+    createdAt,
+    modelSelection,
+    runtimeMode,
+    interactionMode,
+    message: {
+      messageId: newMessageId(),
+      role: "user" as const,
+      text: [card.title, card.description].filter(Boolean).join("\n\n"),
+      attachments: [],
+    },
+    bootstrap: {
+      createThread: {
+        projectId: project.id,
+        title: card.title,
+        modelSelection,
+        runtimeMode,
+        interactionMode,
+        branch: card.settings.worktree ? base : current,
+        worktreePath: null,
+        createdAt,
+      },
+      ...(card.settings.worktree
+        ? {
+            prepareWorktree: {
+              projectCwd: project.workspaceRoot,
+              baseBranch: base,
+              requireWorktree: true,
+            },
+            runSetupScript: true,
+          }
+        : {}),
+    },
+  };
+}

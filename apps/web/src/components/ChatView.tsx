@@ -1,3 +1,4 @@
+import { KanbanButton } from "./kanban/KanbanButton";
 import { m } from "../i18n/messages";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useGT, useMessages, plural, part as gtPart } from "gt-react";
@@ -4031,6 +4032,18 @@ export default function ChatView(props: ChatViewProps) {
             ) : null}
             {!rightPanelControlsAtRoot && !rightPanelControlsInPanel ? panelLayoutControls : null}
             {inlineRightPanelOwnsTitleBar ? threadPanelHeaderControl : null}
+            {activeProject && !activeProject.isScratch && (
+              <KanbanButton
+                project={activeProject}
+                runtimeMode={runtimeMode}
+                canStart={canOperateThread}
+                canMerge={canOperateTerminal && canWriteSourceControl}
+                readModel={() =>
+                  composerRef.current?.getSendContext().selectedModelSelection ??
+                  activeThread.modelSelection
+                }
+              />
+            )}
             <ChatHeader
               activeThreadEnvironmentId={activeThread.environmentId}
               activeThreadId={activeThread.id}

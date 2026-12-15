@@ -271,6 +271,7 @@ function useRetainedScopedValue<T>(
 }
 
 interface DiffPanelProps {
+  kanban?: boolean;
   mode?: DiffPanelMode;
   /**
    * The thread whose checkout is diffed; null for a new thread, whose draft names it. The chat
@@ -283,6 +284,7 @@ interface DiffPanelProps {
 }
 
 export default function DiffPanel({
+  kanban = false,
   mode = "inline",
   threadRef,
   composerDraftTarget,
@@ -306,8 +308,8 @@ export default function DiffPanel({
   const diffIgnoreWhitespace =
     useDiffPanelSessionStore((state) => state.ignoreWhitespace) ?? settings.diffIgnoreWhitespace;
   const [fileTreeOpen, setFileTreeOpen] = useLocalStorage(
-    DIFF_FILE_TREE_STORAGE_KEY,
-    false,
+    kanban ? "t3code:kanban-file-tree" : DIFF_FILE_TREE_STORAGE_KEY,
+    kanban,
     Schema.Boolean,
   );
   const [hideTestFiles, setHideTestFiles] = useHideTestFiles();
