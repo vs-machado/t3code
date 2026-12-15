@@ -305,19 +305,6 @@ export function KanbanBoard({
   };
   const { drag, over, begin, wasDragged } = useCardDrag(move);
   const detail = !!(task || editor || preferences);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Bind the window shortcut only while a board detail is open.
-  useEffect(() => {
-    if (!detail) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey && e.key === "Backspace") {
-        e.preventDefault();
-        e.stopPropagation();
-        if (!busy && !e.repeat) back();
-      }
-    };
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  });
   const create = () => {
     back();
     setEditor({
@@ -331,6 +318,23 @@ export function KanbanBoard({
       receipt: "",
     });
   };
+  const titleRef = useRef<HTMLInputElement>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Bind board shortcuts to the window while this board is mounted.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!e.ctrlKey || e.altKey || e.shiftKey || e.metaKey || e.isComposing) return;
+      const newTask = e.key.toLowerCase() === "n";
+      if (!newTask && !(detail && e.key === "Backspace")) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (busy || drag || e.repeat) return;
+      if (!newTask) back();
+      else if (editor) titleRef.current?.focus();
+      else create();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  });
   const setOptions = (value: Settings) => {
     if (task) save({ ...task, settings: value });
     setCommit(false);
@@ -372,7 +376,7 @@ export function KanbanBoard({
                 <Settings2 />
                 {gt`Defaults`}
               </Button>
-              <Button size="sm" disabled={!!busy} onClick={create}>
+              <Button size="sm" aria-keyshortcuts="Control+n" disabled={!!busy} onClick={create}>
                 <Plus />
                 {gt`New task`}
               </Button>
@@ -471,6 +475,8 @@ export function KanbanBoard({
                 <label className="grid gap-2 text-sm">
                   {gt`Task title`}
                   <input
+                    ref={titleRef}
+                    autoFocus
                     className={field}
                     required
                     maxLength={120}

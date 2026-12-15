@@ -1,3 +1,5 @@
+import { GitBranch } from "lucide-react";
+import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 import { KanbanButton, KanbanBoard } from "./kanban/KanbanButton";
 import { m } from "../i18n/messages";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
@@ -2166,6 +2168,12 @@ export default function ChatView(props: ChatViewProps) {
       isGitRepo,
       showEnvironmentIndicator: showComposerEnvironmentIndicator,
     });
+  const showCheckoutLabel =
+    isServerThread &&
+    !showComposerContextStrip &&
+    !activeProject?.isScratch &&
+    !!activeWorkspaceRoot;
+  const checkoutBranch = gitStatusQuery.data?.refName ?? activeThread?.branch;
   const terminalShortcutLabelOptions = {
     context: {
       terminalFocus: true,
@@ -4330,7 +4338,9 @@ export default function ChatView(props: ChatViewProps) {
                       >
                         <ChildThreadApprovals threadRef={activeThreadRef} />
                         <div className="relative">
-                          <ComposerSurface.Shell contextRow={showComposerContextStrip}>
+                          <ComposerSurface.Shell
+                            contextRow={showComposerContextStrip || showCheckoutLabel}
+                          >
                             <ComposerSurface.Host
                               inert={queuedRunEdit.isSaving}
                               aria-busy={queuedRunEdit.isSaving}
@@ -4557,6 +4567,42 @@ export default function ChatView(props: ChatViewProps) {
                                 }
                                 className="relative z-0"
                               >
+                                {showCheckoutLabel && activeWorkspaceRoot && (
+                                  <div className="pointer-events-auto flex min-w-0 px-3 pt-2 text-xs text-muted-foreground">
+                                    <SharedTooltipTrigger
+                                      label={[checkoutBranch, activeWorkspaceRoot]
+                                        .filter(Boolean)
+                                        .join(" ? ")}
+                                      render={
+                                        <span
+                                          className="inline-flex min-w-0 items-center gap-1.5 select-text"
+                                          data-chat-checkout=""
+                                        />
+                                      }
+                                    >
+                                      <GitBranch className="size-3.5 shrink-0" />
+                                      <span className="shrink-0">
+                                        {activeThreadWorktreePath
+                                          ? gt`Worktree`
+                                          : gt`Project folder`}
+                                      </span>
+                                      <span className="truncate font-mono">
+                                        {activeWorkspaceRoot
+                                          .split(/[\\/]/)
+                                          .filter(Boolean)
+                                          .at(-1) ?? activeWorkspaceRoot}
+                                      </span>
+                                      {checkoutBranch && (
+                                        <>
+                                          <span aria-hidden>?</span>
+                                          <span className="truncate font-mono">
+                                            {checkoutBranch}
+                                          </span>
+                                        </>
+                                      )}
+                                    </SharedTooltipTrigger>
+                                  </div>
+                                )}
                                 {showComposerContextStrip && (
                                   <div className="pointer-events-auto">
                                     <BranchToolbar
