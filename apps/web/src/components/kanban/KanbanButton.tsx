@@ -1,3 +1,4 @@
+import { CoolifySettings, useCoolify } from "./CoolifySettings";
 import { startDelivery } from "./delivery";
 import { useDelivery } from "./useDelivery";
 import { useDeadlinePassed } from "~/hooks/useDeadline";
@@ -117,6 +118,7 @@ export function KanbanBoard({
   const gt = useGT();
   const navigate = useNavigate();
   const { environmentId, id: projectId, workspaceRoot } = project;
+  const [coolify] = useCoolify();
   const suggestions = useSuggestions(storageKey, environmentId, workspaceRoot);
   const [savedCards, setCards] = useLocalStorage(storageKey, empty, boardSchema);
   const [settings, setSettings] = useLocalStorage(
@@ -124,6 +126,8 @@ export function KanbanBoard({
     defaults,
     settingsSchema,
   );
+  const ci = settings.ci?.trim() || (settings.autoCI === false ? "" : "@auto");
+  const monitorCoolify = !!coolify.sealed && settings.useCoolify !== false;
   const threads = useThreadShellsForProjectRefs([{ environmentId, projectId }]);
   const { settleThread, unsettleThread } = useThreadActions();
   const [limit, setLimit] = useState(25);
@@ -183,6 +187,7 @@ export function KanbanBoard({
   const { refresh, refreshing } = useDelivery(
     environmentId,
     workspaceRoot,
+    coolify.sealed,
     canMerge ? watch : [],
     (card, previous, next) => {
       setCards((old) =>
@@ -296,11 +301,23 @@ export function KanbanBoard({
       const { receipt, range, sha } = await integrate(card, cwd, source, commit && !!dirty);
       const delivery =
         card.settings.push || card.settings.github
-          ? startDelivery(sha, card.settings.target, settings.ci, settings.deploy)
+          ? startDelivery(
+              sha,
+              card.settings.target,
+              ci,
+              monitorCoolify ? "Coolify" : settings.deploy,
+            )
           : undefined;
       save({
         ...card,
-        delivery,
+        delivery: delivery
+          ? {
+              ...delivery,
+              deploy: monitorCoolify ? "" : delivery.deploy,
+              coolify: monitorCoolify,
+              started: Date.now(),
+            }
+          : undefined,
         state: "done",
         receipt,
         previousRun: thread?.latestRun?.runId ?? null,
@@ -459,7 +476,9 @@ export function KanbanBoard({
               href={task.delivery.runUrl}
               target="_blank"
               rel="noreferrer"
-            >{gt`View run`}</a>
+            >
+              {task.delivery.provider === "coolify" ? gt`View deployment` : gt`View run`}
+            </a>
           )}
           {task && ref && thread && !finishing && (
             <>
@@ -654,10 +673,19 @@ export function KanbanBoard({
                   </span>
                 </label>
               )}
+              {preferences && <CoolifySettings />}
               {preferences && (
                 <fieldset className="grid gap-3 rounded-lg border p-4 text-sm">
                   <legend className="px-1 font-medium">{gt`GitHub Actions`}</legend>
-                  <p className="text-xs text-muted-foreground">{gt`Enter exact workflow names or filenames, separated by commas. Leave both blank for immediate settlement. Applies to future Kanban pushes and GitHub merges. Requires gh auth login on the project host.`}</p>
+                  <p className="text-xs text-muted-foreground">{gt`Pushes and GitHub merges use the Actions runs for that commit. Enter specific names or filenames separated by commas to override detection.`}</p>
+                  <label className="flex gap-2">
+                    <input
+                      type="checkbox"
+                      checked={preferences.autoCI !== false}
+                      onChange={(e) => setPreferences({ ...preferences, autoCI: e.target.checked })}
+                    />
+                    {gt`Automatically detect CI on GitHub`}
+                  </label>
                   <label className="grid gap-1">
                     {gt`CI workflows`}
                     <input
@@ -667,15 +695,29 @@ export function KanbanBoard({
                       onChange={(e) => setPreferences({ ...preferences, ci: e.target.value })}
                     />
                   </label>
-                  <label className="grid gap-1">
-                    {gt`Deployment workflows`}
-                    <input
-                      className={field}
-                      placeholder="deploy.yml"
-                      value={preferences.deploy ?? ""}
-                      onChange={(e) => setPreferences({ ...preferences, deploy: e.target.value })}
-                    />
-                  </label>
+                  {coolify.sealed && (
+                    <label className="flex gap-2">
+                      <input
+                        type="checkbox"
+                        checked={preferences.useCoolify !== false}
+                        onChange={(e) =>
+                          setPreferences({ ...preferences, useCoolify: e.target.checked })
+                        }
+                      />
+                      {gt`Track Coolify applications matching this repository and branch`}
+                    </label>
+                  )}
+                  {(!coolify.sealed || preferences.useCoolify === false) && (
+                    <label className="grid gap-1">
+                      {gt`Deployment workflows`}
+                      <input
+                        className={field}
+                        placeholder="deploy.yml"
+                        value={preferences.deploy ?? ""}
+                        onChange={(e) => setPreferences({ ...preferences, deploy: e.target.value })}
+                      />
+                    </label>
+                  )}
                   <p className="text-xs text-muted-foreground">{gt`Every listed workflow must succeed on the destination commit. Local-only merges skip Actions.`}</p>
                 </fieldset>
               )}
@@ -751,13 +793,18 @@ export function KanbanBoard({
                         ? gt`Already on the destination. No rebase is needed.`
                         : gt`Replay the task commits onto the local destination and advance it without a merge commit.`}
                   </p>
-                  {(settings.ci || settings.deploy) && (
+                  {(ci || settings.deploy || monitorCoolify) && (
                     <p className="text-xs text-muted-foreground">
                       {task.settings.push || task.settings.github
                         ? gt`Track GitHub Actions after merge`
                         : gt`No push selected. This local merge will skip Actions and settle immediately.`}{" "}
                       {task.settings.push || task.settings.github
-                        ? [settings.ci, settings.deploy].filter(Boolean).join(" / ")
+                        ? [
+                            ci === "@auto" ? gt`Automatic CI` : ci,
+                            monitorCoolify ? "Coolify" : settings.deploy,
+                          ]
+                            .filter(Boolean)
+                            .join(" / ")
                         : null}
                     </p>
                   )}
@@ -890,11 +937,19 @@ export function KanbanBoard({
                           c.delivery.phase !== "done" &&
                           column === c.delivery.phase ? (
                             <span className="mt-2 block text-xs wrap-anywhere">
-                              {c.delivery.unavailable || !canMerge
-                                ? gt`Actions unavailable. Check GitHub access.`
-                                : !c.delivery.runUrl
-                                  ? gt`Waiting for workflow`
-                                  : names[column]}{" "}
+                              {c.delivery.provider === "coolify"
+                                ? c.delivery.unavailable
+                                  ? gt`Coolify unavailable`
+                                  : c.delivery.unmatched
+                                    ? gt`No matching Coolify application`
+                                    : c.delivery.phase === "deployFailed"
+                                      ? gt`Deploy failed`
+                                      : gt`Awaiting deployment`
+                                : c.delivery.unavailable || !canMerge
+                                  ? gt`Actions unavailable. Check GitHub access.`
+                                  : !c.delivery.runUrl
+                                    ? gt`Waiting for workflow`
+                                    : names[column]}{" "}
                               · {c.delivery.workflow}
                             </span>
                           ) : (

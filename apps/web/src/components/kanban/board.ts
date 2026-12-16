@@ -27,6 +27,8 @@ export const settingsSchema = Schema.Struct({
   push: Schema.Boolean,
   github: Schema.Boolean,
   ci: Schema.optional(Schema.String),
+  autoCI: Schema.optional(Schema.Boolean),
+  useCoolify: Schema.optional(Schema.Boolean),
   deploy: Schema.optional(Schema.String),
 });
 export type Settings = typeof settingsSchema.Type;

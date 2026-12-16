@@ -6,6 +6,7 @@ import { useAtomCommand } from "~/state/use-atom-command";
 import { terminalEnvironment } from "~/state/terminal";
 import type { Card } from "./board";
 import {
+  applyDeployment,
   actionsCommand,
   actionsScript,
   decodeRuns,
@@ -16,6 +17,7 @@ import {
 export function useDelivery(
   environmentId: EnvironmentId,
   cwd: string,
+  connection: string,
   watch: readonly Card[],
   update: (card: Card, previous: Delivery, next: Delivery) => void,
 ) {
@@ -59,6 +61,23 @@ export function useDelivery(
             )?.[1];
             if (encoded) {
               next = evaluateDelivery(job, decodeRuns(encoded));
+              if (next.provider === "coolify" && next.phase === "deploying") {
+                const repository = output.match(
+                  /^T3_REPO ([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)$/m,
+                )?.[1];
+                const check = window.desktopBridge?.coolify;
+                const result =
+                  repository && connection && check
+                    ? await check({
+                        type: "check",
+                        connection,
+                        repository,
+                        sha: job.sha,
+                        branch: job.branch,
+                      }).catch(() => null)
+                    : null;
+                next = applyDeployment(next, result ?? { state: "unavailable", name: "", url: "" });
+              }
               break;
             }
             if (/^T3_ACTIONS_EXIT\s*$/m.test(output)) break;
@@ -70,6 +89,8 @@ export function useDelivery(
             () => undefined,
           );
           if (
+            next.provider !== job.provider ||
+            next.unmatched !== job.unmatched ||
             next.phase !== job.phase ||
             next.unavailable !== job.unavailable ||
             next.workflow !== job.workflow ||

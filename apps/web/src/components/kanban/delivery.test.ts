@@ -1,5 +1,5 @@
 ﻿import { it, expect } from "vite-plus/test";
-import { evaluateDelivery, startDelivery, type Run } from "./delivery";
+import { applyDeployment, evaluateDelivery, startDelivery, type Run } from "./delivery";
 const job = startDelivery("abc", "main", "Build, test.yml", "deploy.yml")!;
 
 const run = (name: string, conclusion: string | null = "success", id = 1): Run => ({
@@ -43,4 +43,22 @@ it("supports deployments without CI and CI without deployments", () => {
     "deployFailed",
   );
   expect(evaluateDelivery({ ...job, ci: "Build", deploy: "" }, [run("Build")]).phase).toBe("done");
+});
+
+it("detects push checks before handing the exact revision to Coolify", () => {
+  const auto = { ...job, ci: "@auto", deploy: "", started: 1000, coolify: true };
+  const check = (status: string | null) => ({ ...run("test", status), event: "push" });
+  expect(evaluateDelivery(auto, [], 2000).phase).toBe("checking");
+  expect(evaluateDelivery(auto, [check("failure")]).phase).toBe("ci");
+  expect(evaluateDelivery(auto, [check(null)]).phase).toBe("checking");
+  const after = evaluateDelivery(auto, [
+    check("success"),
+    { ...run("lint", "skipped"), event: "push" },
+  ]);
+  expect(after).toMatchObject({ provider: "coolify", phase: "deploying", sha: "abc" });
+  const apply = (state: string) => applyDeployment(after, { state, name: "Store", url: "" });
+  expect(apply("waiting").phase).toBe("deploying");
+  expect(apply("failed").phase).toBe("deployFailed");
+  expect(apply("unavailable").unavailable).toBe(true);
+  expect(apply("success").phase).toBe("done");
 });

@@ -1123,7 +1123,33 @@ export const DesktopAppleSpeechTranscribeInputSchema = Schema.Struct({
 export const SystemSettingsPaneSchema = Schema.Literals(["full-disk-access"]);
 export type SystemSettingsPane = typeof SystemSettingsPaneSchema.Type;
 
+export const CoolifyRequest = Schema.Union([
+  Schema.Struct({ type: Schema.Literal("connect"), url: Schema.String, token: Schema.String }),
+  Schema.Struct({
+    type: Schema.Literal("check"),
+    connection: Schema.String,
+    repository: Schema.String,
+    branch: Schema.String,
+    sha: Schema.String,
+  }),
+]);
+export const CoolifyResult = Schema.Struct({
+  state: Schema.Literals([
+    "connected",
+    "unmatched",
+    "waiting",
+    "running",
+    "failed",
+    "success",
+    "unavailable",
+  ]),
+  name: Schema.String,
+  url: Schema.String,
+  connection: Schema.String,
+});
+
 export interface DesktopBridge {
+  coolify?: (request: typeof CoolifyRequest.Type) => Promise<typeof CoolifyResult.Type>;
   isCustomFrontend?: () => boolean;
   restoreBundledFrontend?: () => Promise<void>;
   chooseCustomFrontend?: () => Promise<void>;

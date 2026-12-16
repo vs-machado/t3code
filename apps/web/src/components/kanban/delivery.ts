@@ -9,6 +9,10 @@ export const deliverySchema = Schema.Struct({
   workflow: Schema.String,
   runUrl: Schema.String,
   unavailable: Schema.Boolean,
+  started: Schema.optional(Schema.Number),
+  coolify: Schema.optional(Schema.Boolean),
+  provider: Schema.optional(Schema.Literals(["actions", "coolify"])),
+  unmatched: Schema.optional(Schema.Boolean),
 });
 export type Delivery = typeof deliverySchema.Type;
 const runSchema = Schema.Struct({
@@ -58,7 +62,7 @@ export function startDelivery(
     unavailable: false,
   };
 }
-export function evaluateDelivery(job: Delivery, runs: readonly Run[]): Delivery {
+export function evaluateDelivery(job: Delivery, runs: readonly Run[], now = Date.now()): Delivery {
   const relevant = runs
     .filter(
       (r) =>
@@ -67,7 +71,39 @@ export function evaluateDelivery(job: Delivery, runs: readonly Run[]): Delivery 
         !r.event.startsWith("pull_request"),
     )
     .sort((a, b) => b.id - a.id);
+  if (job.ci === "@auto") {
+    const latest = new Map<string, Run>();
+    for (const run of relevant) {
+      if (run.event !== "push" && run.event !== "workflow_run") continue;
+      if (!latest.has(run.path)) latest.set(run.path, run);
+    }
+    const checks = [...latest.values()];
+    const failed = checks.find(
+      (r) =>
+        r.status === "completed" && !["success", "neutral", "skipped"].includes(r.conclusion ?? ""),
+    );
+    const current = failed ?? checks.find((r) => r.status !== "completed");
+    if (current)
+      return {
+        ...job,
+        provider: "actions",
+        phase: failed ? "ci" : "checking",
+        workflow: current.name ?? current.path,
+        runUrl: current.html_url,
+        unavailable: false,
+      };
+    if (!checks.length && now - (job.started ?? 0) < 90000)
+      return {
+        ...job,
+        provider: "actions",
+        phase: "checking",
+        workflow: "GitHub Actions",
+        runUrl: "",
+        unavailable: false,
+      };
+  }
   for (const stage of ["ci", "deploy"] as const) {
+    if (stage === "ci" && job.ci === "@auto") continue;
     const group = names(job[stage]).map((workflow) => ({
       workflow,
       run: relevant.find(
@@ -83,12 +119,22 @@ export function evaluateDelivery(job: Delivery, runs: readonly Run[]): Delivery 
       return {
         ...job,
         unavailable: false,
+        provider: "actions",
         workflow: current.workflow,
         runUrl: current.run?.html_url ?? "",
         phase:
           stage === "ci" ? (failed ? "ci" : "checking") : failed ? "deployFailed" : "deploying",
       };
   }
+  if (job.coolify)
+    return {
+      ...job,
+      provider: "coolify",
+      phase: "deploying",
+      workflow: "Coolify",
+      runUrl: "",
+      unavailable: false,
+    };
   return { ...job, phase: "done", unavailable: false, workflow: "", runUrl: "" };
 }
 
@@ -107,7 +153,27 @@ repo=$(printf '%s' "$repo" | sed 's/\.git$//')
 printf '%s\n' "$repo" | grep -Eq '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$' || exit 1
 printf '%s\n' "$KANBAN_SHA" | grep -Eq '^[a-f0-9]{40,64}$' || exit 1
 runs=$(gh api "repos/$repo/actions/runs?head_sha=$KANBAN_SHA&per_page=100" --jq '[.workflow_runs[] | {id,head_sha,head_branch,name,path,status,conclusion,html_url,event}]' 2>/dev/null)
+echo "T3_REPO $repo"
 echo T3_ACTIONS_BEGIN
 printf '%s' "$runs" | base64
 echo T3_ACTIONS_END
 `;
+
+export function applyDeployment(
+  job: Delivery,
+  result: { state: string; name: string; url: string },
+): Delivery {
+  const base = {
+    ...job,
+    provider: "coolify" as const,
+    workflow: result.name || "Coolify",
+    runUrl: result.url,
+    unavailable: result.state === "unavailable",
+    unmatched: result.state === "unmatched",
+  };
+  if (result.state === "success") return { ...base, phase: "done" };
+  if (result.state === "failed") return { ...base, phase: "deployFailed" };
+  if (result.state === "unavailable" && job.provider === "coolify")
+    return { ...job, unavailable: true };
+  return { ...base, phase: "deploying" };
+}
