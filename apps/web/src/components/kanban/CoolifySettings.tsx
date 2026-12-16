@@ -17,15 +17,18 @@ export function CoolifySettings() {
   const [url, setUrl] = useState(saved.url);
   const [working, setWorking] = useState(false);
   const [error, setError] = useState(false);
+  const [allowHttp, setAllowHttp] = useState(false);
+  const http = /^http:/i.test(url.trim());
   const connect = async () => {
     const bridge = window.desktopBridge?.coolify;
-    if (!bridge || !token.current || working) return;
+    if (!bridge || !token.current || working || (http && !allowHttp)) return;
     setWorking(true);
     setError(false);
     try {
       const response = await bridge({
         type: "connect",
         url: url.trim(),
+        allowHttp: http && allowHttp,
         token: token.current.value,
       });
       if (response.state !== "connected") {
@@ -65,7 +68,11 @@ export function CoolifySettings() {
               className={field}
               value={url}
               placeholder="https://coolify.example.com"
-              onChange={(e) => setUrl(e.target.value)}
+              onChange={(e) => {
+                setUrl(e.target.value);
+                setAllowHttp(false);
+                setError(false);
+              }}
             />
           </label>
           <label className="grid gap-1">
@@ -84,14 +91,30 @@ export function CoolifySettings() {
               }}
             />
           </label>
-          <Button type="button" variant="outline" onClick={() => void connect()}>
+          {http && (
+            <label className="flex items-start gap-2 text-sm">
+              <input
+                type="checkbox"
+                className="mt-1"
+                checked={allowHttp}
+                onChange={(e) => setAllowHttp(e.target.checked)}
+              />
+              <span>{gt`Allow HTTP for this address. The API token will travel over the network without encryption.`}</span>
+            </label>
+          )}
+          <Button
+            type="button"
+            disabled={http && !allowHttp}
+            variant="outline"
+            onClick={() => void connect()}
+          >
             {working ? gt`Verifying...` : gt`Test and connect`}
           </Button>
           {error && (
             <p
               role="alert"
               className="text-destructive"
-            >{gt`Connection failed. Check the HTTPS URL, token, API access and IP allowlist.`}</p>
+            >{gt`Connection failed. Check the URL, token, API access and IP allowlist.`}</p>
           )}
         </>
       )}

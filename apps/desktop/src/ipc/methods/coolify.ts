@@ -45,7 +45,10 @@ export const coolify = makeIpcMethod({
       )
         return unavailable;
       if (input.type === "connect") {
-        const origin = yield* Effect.try({ try: () => instanceOrigin(input.url), catch: failed });
+        const origin = yield* Effect.try({
+          try: () => instanceOrigin(input.url, input.allowHttp),
+          catch: failed,
+        });
         const token = input.token.trim();
         if (!token || /[\r\n]/.test(token)) return unavailable;
         const verified = yield* Effect.tryPromise({
@@ -65,7 +68,11 @@ export const coolify = makeIpcMethod({
       const saved = yield* Effect.try({ try: () => readConnection(raw), catch: failed });
       return yield* Effect.tryPromise({
         try: () =>
-          checkCoolify(instanceOrigin(saved.origin), reader(saved.origin, saved.token), input),
+          checkCoolify(
+            instanceOrigin(saved.origin, true),
+            reader(saved.origin, saved.token),
+            input,
+          ),
         catch: failed,
       });
     },

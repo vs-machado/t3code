@@ -34,10 +34,10 @@ export function repositoryName(value: string) {
     .replace(/\.git$/i, "")
     .toLowerCase();
 }
-export function instanceOrigin(raw: string) {
+export function instanceOrigin(raw: string, allowHttp = false) {
   const url = new URL(raw.trim());
   if (
-    url.protocol !== "https:" ||
+    (url.protocol !== "https:" && !(allowHttp && url.protocol === "http:")) ||
     url.username ||
     url.password ||
     url.search ||

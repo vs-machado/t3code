@@ -1124,7 +1124,12 @@ export const SystemSettingsPaneSchema = Schema.Literals(["full-disk-access"]);
 export type SystemSettingsPane = typeof SystemSettingsPaneSchema.Type;
 
 export const CoolifyRequest = Schema.Union([
-  Schema.Struct({ type: Schema.Literal("connect"), url: Schema.String, token: Schema.String }),
+  Schema.Struct({
+    type: Schema.Literal("connect"),
+    allowHttp: Schema.optional(Schema.Boolean),
+    url: Schema.String,
+    token: Schema.String,
+  }),
   Schema.Struct({
     type: Schema.Literal("check"),
     connection: Schema.String,
