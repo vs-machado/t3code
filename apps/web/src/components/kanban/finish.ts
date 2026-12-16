@@ -49,6 +49,7 @@ if test "$KANBAN_MODE" = github; then
   echo "BOARD_PR $(gh pr view "$pr" --repo "$repo" --json url --jq .url)"
   gh pr merge "$pr" --repo "$repo" --rebase --match-head-commit "$head" || fail merge
   test "$(gh pr view "$pr" --repo "$repo" --json state --jq .state)" = MERGED || fail queued
+  echo "BOARD_SHA $(gh pr view "$pr" --repo "$repo" --json mergeCommit --jq .mergeCommit.oid)"
   echo "BOARD_OK GitHub $src -> $dst"
   exit
 fi
@@ -82,6 +83,7 @@ fi
 if test "$KANBAN_MODE" = push; then
   git push origin "$next:refs/heads/$dst" || fail push-target
 fi
+echo "BOARD_SHA $next"
 echo "BOARD_RANGE $old:$next"
 echo "BOARD_OK $dst $(git rev-parse --short "$next")"
 `;

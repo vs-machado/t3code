@@ -74,6 +74,7 @@ export function useFinishTask(environmentId: EnvironmentId) {
         if (receipt)
           return {
             receipt,
+            sha: output.match(/^BOARD_SHA ([a-f0-9]{40,64})$/m)?.[1] ?? "",
             range: card.settings.github
               ? (url ?? "")
               : (output.match(/^BOARD_RANGE ([a-f0-9]{40,64}:[a-f0-9]{40,64})$/m)?.[1] ?? ""),

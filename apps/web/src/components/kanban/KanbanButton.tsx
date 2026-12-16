@@ -1,3 +1,5 @@
+import { startDelivery } from "./delivery";
+import { useDelivery } from "./useDelivery";
 import { useDeadlinePassed } from "~/hooks/useDeadline";
 import { useSuggestions } from "./useSuggestions";
 import { CardQuestion } from "./CardQuestion";
@@ -63,6 +65,9 @@ const dots = [
   "bg-slate-400",
   "bg-sky-500",
   "bg-amber-500",
+  "bg-sky-500",
+  "bg-destructive",
+  "bg-violet-500",
   "bg-destructive",
   "bg-emerald-500",
   "bg-muted-foreground",
@@ -154,12 +159,43 @@ export function KanbanBoard({
   const names: Record<Lane, string> = {
     pending: gt`Pending`,
     implementing: gt`Implementation`,
-    review: gt`Agent turn done`,
+    review: gt`Review`,
+    checking: gt`CI Running`,
+    deploying: gt`Deploying`,
+    deployFailed: gt`Deploy failed`,
     ci: gt`CI failed`,
     done: gt`Completed`,
     settled: gt`Settled`,
   };
   const lane = (c: Card) => laneFor(c, byId.get(c.id)?.latestRun, byId.get(c.id));
+  const visible = lanes.filter(
+    (column) =>
+      !["checking", "ci", "deploying", "deployFailed"].includes(column) ||
+      cards.some((c) => lane(c) === column),
+  );
+  const watch = savedCards.filter(
+    (c) =>
+      c.delivery &&
+      c.delivery.phase !== "done" &&
+      c.state === "done" &&
+      lane(c) === c.delivery.phase,
+  );
+  const { refresh, refreshing } = useDelivery(
+    environmentId,
+    workspaceRoot,
+    canMerge ? watch : [],
+    (card, previous, next) => {
+      setCards((old) =>
+        old.map((c) =>
+          c.id === card.id &&
+          c.delivery?.sha === previous.sha &&
+          c.delivery.phase === previous.phase
+            ? { ...c, delivery: next }
+            : c,
+        ),
+      );
+    },
+  );
   const task = cards.find((c) => c.id === selected);
   const thread = task ? byId.get(task.id) : undefined;
   const ref = task ? { environmentId, threadId: task.id } : null;
@@ -257,11 +293,21 @@ export function KanbanBoard({
         throw new Error(gt`Check the task checkout and destination before merging.`);
       if (thread?.branch && thread.branch !== source)
         throw new Error(gt`The task checkout changed branches. Verify the branch in the thread.`);
-      const { receipt, range } = await integrate(card, cwd, source, commit && !!dirty);
-      save({ ...card, state: "done", receipt, previousRun: thread?.latestRun?.runId ?? null });
+      const { receipt, range, sha } = await integrate(card, cwd, source, commit && !!dirty);
+      const delivery =
+        card.settings.push || card.settings.github
+          ? startDelivery(sha, card.settings.target, settings.ci, settings.deploy)
+          : undefined;
+      save({
+        ...card,
+        delivery,
+        state: "done",
+        receipt,
+        previousRun: thread?.latestRun?.runId ?? null,
+      });
       back();
       void suggestions.generate(card, range).catch(() => undefined);
-      await settlement(card, true);
+      if (!delivery) await settlement(card, true);
     });
   const move = (card: Card, to: Lane) => {
     const from = lane(card);
@@ -284,7 +330,7 @@ export function KanbanBoard({
       else setError(gt`Complete the integration before moving this task to Settled.`);
       return;
     }
-    if (from === "ci" && to === "implementing") {
+    if (["ci", "checking", "deploying", "deployFailed"].includes(from) && to === "implementing") {
       inspect(card);
       return;
     }
@@ -301,7 +347,7 @@ export function KanbanBoard({
       return;
     }
     if (from === "done" && to === "review") {
-      save({ ...card, state: "review", receipt: "" });
+      save({ ...card, delivery: undefined, state: "review", receipt: "" });
       return;
     }
     setError(
@@ -366,12 +412,22 @@ export function KanbanBoard({
         <h2 className="min-w-0 text-sm font-semibold">
           <span className="block truncate">
             {task?.title ??
-              (preferences ? gt`Project defaults` : editor ? gt`Pending task` : gt`Kanban`)}
+              (preferences ? gt`Kanban settings` : editor ? gt`Pending task` : gt`Kanban`)}
           </span>
         </h2>
         <span className="truncate text-xs text-muted-foreground">{project.title}</span>
         <div className="ml-auto flex items-center gap-2">
           {busy && <LoaderCircle className="size-4 animate-spin" />}
+          {!!watch.length && canMerge && (
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={refreshing}
+              onClick={() => void refresh()}
+            >
+              {refreshing ? gt`Checking Actions...` : gt`Refresh Actions`}
+            </Button>
+          )}
           {!detail && (
             <>
               <Button
@@ -381,13 +437,29 @@ export function KanbanBoard({
                 onClick={() => setPreferences(config)}
               >
                 <Settings2 />
-                {gt`Defaults`}
+                {gt`Settings`}
               </Button>
               <Button size="sm" aria-keyshortcuts="Control+n" disabled={!!busy} onClick={create}>
                 <Plus />
                 {gt`New task`}
               </Button>
             </>
+          )}
+          {task?.delivery &&
+            task.delivery.phase !== "done" &&
+            lane(task) === task.delivery.phase && (
+              <span className="truncate text-xs text-muted-foreground">
+                {names[task.delivery.phase]} {task.delivery.workflow} (
+                {task.delivery.sha.slice(0, 8)})
+              </span>
+            )}
+          {task?.delivery?.runUrl.startsWith("https://github.com/") && (
+            <a
+              className="text-xs underline"
+              href={task.delivery.runUrl}
+              target="_blank"
+              rel="noreferrer"
+            >{gt`View run`}</a>
           )}
           {task && ref && thread && !finishing && (
             <>
@@ -428,7 +500,7 @@ export function KanbanBoard({
               {lane(task) === "review" && (
                 <Button size="sm" disabled={!!busy} onClick={() => inspect(task, true)}>
                   <Check />
-                  {gt`Complete`}
+                  {gt`Merge`}
                 </Button>
               )}
             </>
@@ -528,7 +600,9 @@ export function KanbanBoard({
               className="mx-auto grid max-w-xl gap-5 p-7"
               onSubmit={(e) => {
                 e.preventDefault();
-                if (preferences) setSettings({ ...preferences, target: preferences.target.trim() });
+                if (preferences) {
+                  setSettings({ ...preferences, target: preferences.target.trim() });
+                }
                 if (editor && editor.title.trim())
                   save({
                     ...editor,
@@ -579,6 +653,31 @@ export function KanbanBoard({
                     <span className="block text-xs text-muted-foreground">{gt`Sends a limited diff and the last 8 commits to GPT-6 Luna via Codex CLI. Uses your Codex quota. Changes apply immediately.`}</span>
                   </span>
                 </label>
+              )}
+              {preferences && (
+                <fieldset className="grid gap-3 rounded-lg border p-4 text-sm">
+                  <legend className="px-1 font-medium">{gt`GitHub Actions`}</legend>
+                  <p className="text-xs text-muted-foreground">{gt`Enter exact workflow names or filenames, separated by commas. Leave both blank for immediate settlement. Applies to future Kanban pushes and GitHub merges. Requires gh auth login on the project host.`}</p>
+                  <label className="grid gap-1">
+                    {gt`CI workflows`}
+                    <input
+                      className={field}
+                      placeholder="ci.yml"
+                      value={preferences.ci ?? ""}
+                      onChange={(e) => setPreferences({ ...preferences, ci: e.target.value })}
+                    />
+                  </label>
+                  <label className="grid gap-1">
+                    {gt`Deployment workflows`}
+                    <input
+                      className={field}
+                      placeholder="deploy.yml"
+                      value={preferences.deploy ?? ""}
+                      onChange={(e) => setPreferences({ ...preferences, deploy: e.target.value })}
+                    />
+                  </label>
+                  <p className="text-xs text-muted-foreground">{gt`Every listed workflow must succeed on the destination commit. Local-only merges skip Actions.`}</p>
+                </fieldset>
               )}
               <TaskSettings
                 value={preferences ?? editor!.settings}
@@ -652,6 +751,16 @@ export function KanbanBoard({
                         ? gt`Already on the destination. No rebase is needed.`
                         : gt`Replay the task commits onto the local destination and advance it without a merge commit.`}
                   </p>
+                  {(settings.ci || settings.deploy) && (
+                    <p className="text-xs text-muted-foreground">
+                      {task.settings.push || task.settings.github
+                        ? gt`Track GitHub Actions after merge`
+                        : gt`No push selected. This local merge will skip Actions and settle immediately.`}{" "}
+                      {task.settings.push || task.settings.github
+                        ? [settings.ci, settings.deploy].filter(Boolean).join(" / ")
+                        : null}
+                    </p>
+                  )}
                   {!canMerge && (
                     <p className="text-xs text-destructive">{gt`Terminal and Git write access are required.`}</p>
                   )}
@@ -670,8 +779,8 @@ export function KanbanBoard({
                     {task.settings.github
                       ? gt`Push and merge PR`
                       : task.settings.push
-                        ? gt`Complete and push`
-                        : gt`Complete locally`}
+                        ? gt`Merge and push`
+                        : gt`Merge locally`}
                   </Button>
                   <Button
                     variant="outline"
@@ -684,7 +793,7 @@ export function KanbanBoard({
                   {lane(task) === "review" && (
                     <Button disabled={!!busy} onClick={() => setFinishing(true)}>
                       <Check />
-                      {gt`Review and complete`}
+                      {gt`Review and merge`}
                     </Button>
                   )}
                 </>
@@ -711,9 +820,10 @@ export function KanbanBoard({
       ) : (
         <div
           data-kanban-grid=""
-          className="grid min-h-0 flex-1 gap-3 overflow-auto bg-muted/20 p-4 [grid-template-columns:repeat(6,minmax(13rem,1fr))]"
+          className="grid min-h-0 flex-1 gap-3 overflow-auto bg-muted/20 p-4"
+          style={{ gridTemplateColumns: "repeat(" + visible.length + ",minmax(13rem,1fr))" }}
         >
-          {lanes.map((column, index) => {
+          {visible.map((column) => {
             const items = cards.filter((c) => lane(c) === column);
             return (
               <section
@@ -726,7 +836,7 @@ export function KanbanBoard({
                 data-kanban-lane={column}
               >
                 <h3 className="flex items-center gap-2 text-sm font-semibold">
-                  <span className={cn("size-2 rounded-full", dots[index])} />
+                  <span className={cn("size-2 rounded-full", dots[lanes.indexOf(column)])} />
                   {names[column]}
                   <span className="ml-auto text-xs text-muted-foreground">{items.length}</span>
                 </h3>
@@ -776,14 +886,37 @@ export function KanbanBoard({
                               → {c.settings.target || current}
                             </span>
                           </span>
-                          {t && (
-                            <span className="mt-2 block text-xs text-muted-foreground">
-                              {t.hasPendingApprovals || t.hasPendingUserInput
-                                ? gt`Input needed`
-                                : t.latestRun?.status}
+                          {c.delivery &&
+                          c.delivery.phase !== "done" &&
+                          column === c.delivery.phase ? (
+                            <span className="mt-2 block text-xs wrap-anywhere">
+                              {c.delivery.unavailable || !canMerge
+                                ? gt`Actions unavailable. Check GitHub access.`
+                                : !c.delivery.runUrl
+                                  ? gt`Waiting for workflow`
+                                  : names[column]}{" "}
+                              · {c.delivery.workflow}
                             </span>
+                          ) : (
+                            t && (
+                              <span className="mt-2 block truncate pr-14 text-xs text-muted-foreground">
+                                {t.hasPendingApprovals || t.hasPendingUserInput
+                                  ? gt`Input needed`
+                                  : t.latestRun?.status}
+                              </span>
+                            )
                           )}
                         </button>
+                        {column === "review" && drag !== c.id && t && (
+                          <div className="absolute bottom-1 right-1">
+                            <Button
+                              size="xs"
+                              variant="outline"
+                              disabled={!!busy}
+                              onClick={() => inspect(c, true)}
+                            >{gt`Merge`}</Button>
+                          </div>
+                        )}
                         {drag !== c.id && t?.hasPendingUserInput && (
                           <CardQuestion
                             threadRef={{ environmentId, threadId: c.id }}
