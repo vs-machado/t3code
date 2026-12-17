@@ -497,6 +497,27 @@ export function KanbanBoard({
               {task.delivery.provider === "coolify" ? gt`View deployment` : gt`View run`}
             </a>
           )}
+          {!!task?.delivery?.checks?.length && (
+            <details className="relative text-xs">
+              <summary className="cursor-pointer">{gt`GitHub Actions`}</summary>
+              <ul className="absolute right-0 z-50 mt-2 max-h-64 w-72 space-y-2 overflow-auto rounded-md border bg-popover p-3 shadow-md">
+                {task.delivery.checks.map((check) => (
+                  <li key={check.url} className="flex justify-between gap-2">
+                    {check.url.startsWith("https://github.com/") ? (
+                      <a className="underline" href={check.url} target="_blank" rel="noreferrer">
+                        {check.name}
+                      </a>
+                    ) : (
+                      <span>{check.name}</span>
+                    )}
+                    <span className="text-muted-foreground">
+                      {check.status.replaceAll("_", " ")}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
           {task && ref && thread && !finishing && (
             <>
               <Button

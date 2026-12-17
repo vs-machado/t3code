@@ -1,4 +1,4 @@
-﻿import { it, expect } from "vite-plus/test";
+import { it, expect } from "vite-plus/test";
 import { applyDeployment, evaluateDelivery, startDelivery, type Run } from "./delivery";
 const job = startDelivery("abc", "main", "Build, test.yml", "deploy.yml")!;
 
@@ -60,5 +60,6 @@ it("detects push checks before handing the exact revision to Coolify", () => {
   expect(apply("waiting").phase).toBe("deploying");
   expect(apply("failed").phase).toBe("deployFailed");
   expect(apply("unavailable").unavailable).toBe(true);
+  expect(apply("unmatched")).toMatchObject({ phase: "done", unmatched: true });
   expect(apply("success").phase).toBe("done");
 });

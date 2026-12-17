@@ -89,6 +89,7 @@ export function useDelivery(
             () => undefined,
           );
           if (
+            JSON.stringify(next.checks) !== JSON.stringify(job.checks) ||
             next.provider !== job.provider ||
             next.unmatched !== job.unmatched ||
             next.phase !== job.phase ||

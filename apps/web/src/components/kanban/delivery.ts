@@ -9,6 +9,15 @@ export const deliverySchema = Schema.Struct({
   workflow: Schema.String,
   runUrl: Schema.String,
   unavailable: Schema.Boolean,
+  checks: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        name: Schema.String,
+        status: Schema.String,
+        url: Schema.String,
+      }),
+    ),
+  ),
   started: Schema.optional(Schema.Number),
   coolify: Schema.optional(Schema.Boolean),
   provider: Schema.optional(Schema.Literals(["actions", "coolify"])),
@@ -71,6 +80,18 @@ export function evaluateDelivery(job: Delivery, runs: readonly Run[], now = Date
         !r.event.startsWith("pull_request"),
     )
     .sort((a, b) => b.id - a.id);
+  const latestChecks = new Map<string, Run>();
+  for (const run of relevant) {
+    if (!latestChecks.has(run.path)) latestChecks.set(run.path, run);
+  }
+  job = {
+    ...job,
+    checks: [...latestChecks.values()].map((run) => ({
+      name: run.name ?? run.path,
+      status: run.conclusion ?? run.status,
+      url: run.html_url,
+    })),
+  };
   if (job.ci === "@auto") {
     const latest = new Map<string, Run>();
     for (const run of relevant) {
@@ -171,7 +192,7 @@ export function applyDeployment(
     unavailable: result.state === "unavailable",
     unmatched: result.state === "unmatched",
   };
-  if (result.state === "success") return { ...base, phase: "done" };
+  if (result.state === "success" || result.state === "unmatched") return { ...base, phase: "done" };
   if (result.state === "failed") return { ...base, phase: "deployFailed" };
   if (result.state === "unavailable" && job.provider === "coolify")
     return { ...job, unavailable: true };
