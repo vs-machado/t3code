@@ -1,3 +1,4 @@
+import { useCommitTitle } from "./useCommitTitle";
 import { CoolifySettings, useCoolify } from "./CoolifySettings";
 import { startDelivery } from "./delivery";
 import { useDelivery } from "./useDelivery";
@@ -213,6 +214,12 @@ export function KanbanBoard({
   );
   const source = checkout.data?.refName;
   const dirty = checkout.data?.hasWorkingTreeChanges;
+  const subject = useCommitTitle(
+    environmentId,
+    finishing && dirty ? task?.id : undefined,
+    cwd,
+    source ?? undefined,
+  );
   const save = (card: Card) =>
     setCards((old) =>
       old.some((c) => c.id === card.id)
@@ -298,7 +305,12 @@ export function KanbanBoard({
         throw new Error(gt`Check the task checkout and destination before merging.`);
       if (thread?.branch && thread.branch !== source)
         throw new Error(gt`The task checkout changed branches. Verify the branch in the thread.`);
-      const { receipt, range, sha } = await integrate(card, cwd, source, commit && !!dirty);
+      const { receipt, range, sha } = await integrate(
+        card,
+        cwd,
+        source,
+        commit && dirty ? subject.title.trim() : "",
+      );
       const delivery =
         card.settings.push || card.settings.github
           ? startDelivery(
@@ -777,14 +789,36 @@ export function KanbanBoard({
                     branches={branches}
                   />
                   {dirty && (
-                    <label className="flex gap-2 text-sm">
-                      <input
-                        type="checkbox"
-                        checked={commit}
-                        onChange={(e) => setCommit(e.target.checked)}
-                      />
-                      {gt`Commit all changes in this checkout, including new files, using the task title.`}
-                    </label>
+                    <div className="space-y-2">
+                      <label className="block text-sm">
+                        {gt`Commit title`}
+                        <input
+                          className={field}
+                          disabled={!!busy}
+                          value={subject.title}
+                          onChange={(e) => subject.change(e.target.value)}
+                          placeholder={
+                            subject.pending
+                              ? gt`Generating from recent commits and changes...`
+                              : gt`Enter a commit title`
+                          }
+                        />
+                      </label>
+                      {subject.failed && (
+                        <div className="text-xs">
+                          {gt`Codex unavailable. Enter a title or retry.`}{" "}
+                          <Button onClick={subject.retry}>{gt`Retry`}</Button>
+                        </div>
+                      )}
+                      <label className="flex gap-2 text-sm">
+                        <input
+                          type="checkbox"
+                          checked={commit}
+                          onChange={(e) => setCommit(e.target.checked)}
+                        />
+                        {gt`Commit all changes in this checkout, including new files.`}
+                      </label>
+                    </div>
                   )}
                   <p className="text-xs text-muted-foreground">
                     {task.settings.github
@@ -817,7 +851,7 @@ export function KanbanBoard({
                       !source ||
                       !canMerge ||
                       !task.settings.target.trim() ||
-                      (!!dirty && !commit) ||
+                      (!!dirty && (!commit || !subject.title.trim())) ||
                       lane(task) !== "review"
                     }
                     onClick={() => void finish(task)}

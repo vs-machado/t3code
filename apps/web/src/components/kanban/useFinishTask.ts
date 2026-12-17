@@ -13,14 +13,14 @@ export function useFinishTask(environmentId: EnvironmentId) {
   const open = useAtomCommand(terminalEnvironment.open, { reportFailure: false });
   const write = useAtomCommand(terminalEnvironment.write, { reportFailure: false });
   const close = useAtomCommand(terminalEnvironment.close, { reportFailure: false });
-  return async (card: Card, cwd: string, source: string, commit: boolean) => {
+  return async (card: Card, cwd: string, source: string, commitTitle: string) => {
     const session = { threadId: card.id, terminalId: "kanban-" + randomUUID() };
     const input = {
       ...session,
       cwd,
       cols: 240,
       rows: 60,
-      env: finishEnv(source, card.settings, card.title, commit),
+      env: finishEnv(source, card.settings, commitTitle, !!commitTitle),
     };
     const failed = gt`Could not verify the result. Check Git and the pull request before retrying.`;
     const messages: Record<string, string> = {
@@ -36,6 +36,8 @@ export function useFinishTask(environmentId: EnvironmentId) {
       "push-target": gt`Local integration succeeded but the push failed. Check origin before retrying.`,
       push: gt`The task branch could not be pushed. Check its upstream and permissions.`,
       pr: gt`The branch was pushed but the pull request could not be opened. Check GitHub.`,
+      "pr-read": gt`Could not read the pull request after pushing. Check GitHub access.`,
+      "pr-head": gt`The open PR must match the pushed commit, source repository and destination branch. Refresh before retrying.`,
       merge: gt`GitHub refused the rebase merge. Check reviews, conflicts and required checks.`,
       queued: gt`The pull request has not merged yet. Check the merge queue.`,
       commit: gt`Git could not create the commit. Check the index and hooks.`,

@@ -29,7 +29,7 @@ if test "$KANBAN_MODE" = github; then
   repo=$(printf '%s' "$repo" | sed 's/\.git$//')
   printf '%s\n' "$repo" | grep -Eq '^[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+$' || fail github-repo
   export GH_HOST=github.com
-  gh repo view "$repo" --json nameWithOwner >/dev/null || fail github-repo
+  repo=$(gh api "repos/$repo" --jq .full_name) || fail github-repo
 fi
 dirty=$(git status --porcelain --untracked-files=normal) || fail status
 if test -n "$dirty"; then
@@ -40,16 +40,24 @@ test -z "$(git status --porcelain)" || fail dirty
 head=$(git rev-parse HEAD)
 if test "$KANBAN_MODE" = github; then
   git push origin "$head:refs/heads/$src" || fail push
-  pr=$(gh pr list --repo "$repo" --head "$src" --base "$dst" --state open --json number --jq '.[0].number // empty') || fail pr
+  owner=$(echo "$repo" | cut -d/ -f1)
+  pr=$(gh api -X GET "repos/$repo/pulls" -f state=open -f "head=$owner:$src" -f "base=$dst" --jq '.[0].number // empty') || fail pr
   if test -z "$pr"; then
-    pr=$(gh pr create --repo "$repo" --head "$src" --base "$dst" --fill) || fail pr
+    url=$(gh pr create --repo "$repo" --head "$src" --base "$dst" --fill) || fail pr
+    pr=$(echo "$url" | tail -1 | cut -d/ -f7)
   fi
-  test "$(gh pr view "$pr" --repo "$repo" --json headRefOid --jq .headRefOid)" = "$head" || fail pr-head
-  test "$(gh pr view "$pr" --repo "$repo" --json baseRefName --jq .baseRefName)" = "$dst" || fail pr-head
-  echo "BOARD_PR $(gh pr view "$pr" --repo "$repo" --json url --jq .url)"
-  gh pr merge "$pr" --repo "$repo" --rebase --match-head-commit "$head" || fail merge
-  test "$(gh pr view "$pr" --repo "$repo" --json state --jq .state)" = MERGED || fail queued
-  echo "BOARD_SHA $(gh pr view "$pr" --repo "$repo" --json mergeCommit --jq .mergeCommit.oid)"
+  case "$pr" in ''|*[!0-9]*) fail pr ;; esac
+  echo "BOARD_PR https://github.com/$repo/pull/$pr"
+  endpoint="repos/$repo/pulls/$pr"
+  for delay in 0 1 2 3; do
+    sleep "$delay"
+    actual=$(gh api "$endpoint" --jq '[.state,.head.repo.full_name,.head.ref,.base.ref,.head.sha] | join(" ")') || fail pr-read
+    test "$actual" != "open $repo $src $dst $head" || break
+  done
+  test "$actual" = "open $repo $src $dst $head" || fail pr-head
+  sha=$(gh api -X PUT "$endpoint/merge" -f "sha=$head" -f merge_method=rebase --jq 'select(.merged == true) | .sha') || fail merge
+  printf '%s\n' "$sha" | grep -Eq '^[a-f0-9]{40,64}$' || fail queued
+  echo "BOARD_SHA $sha"
   echo "BOARD_OK GitHub $src -> $dst"
   exit
 fi

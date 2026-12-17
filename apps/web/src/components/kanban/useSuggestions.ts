@@ -17,9 +17,7 @@ const empty: readonly Batch[] = [];
 export function useSuggestions(key: string, environmentId: EnvironmentId, cwd: string) {
   const [enabled, setEnabled] = useLocalStorage(key + ":suggest", true, Schema.Boolean);
   const [batches, setBatches] = useLocalStorage(key + ":ideas", empty, resultsSchema);
-  const open = useAtomCommand(terminalEnvironment.open, { reportFailure: false });
-  const write = useAtomCommand(terminalEnvironment.write, { reportFailure: false });
-  const close = useAtomCommand(terminalEnvironment.close, { reportFailure: false });
+  const run = useKanbanPrompt(environmentId);
   const generate = async (card: Card, range: string) => {
     if (!enabled || !range) return;
     const id = randomUUID();
@@ -32,37 +30,10 @@ export function useSuggestions(key: string, environmentId: EnvironmentId, cwd: s
       ideas: [],
     };
     setBatches((old) => [batch, ...old].slice(0, 10));
-    const session = { threadId: card.id, terminalId: "ideas-" + id };
-    const input = {
-      ...session,
-      cwd,
-      cols: 240,
-      rows: 60,
-      env: { KANBAN_IDEAS: suggestionScript, KANBAN_RANGE: range },
-    };
     let ideas: Batch["ideas"] | undefined;
     try {
-      const initial = await open({ environmentId, input });
-      if (initial._tag === "Failure" || initial.value.status === "error") return;
-      const sent = await write({
-        environmentId,
-        input: { ...session, data: suggestionCommand + "\recho BOARD_IDEAS_EXIT\r" },
-      });
-      if (sent._tag === "Failure") return;
-      for (let i = 0; i < 90; i++) {
-        await new Promise((resolve) => setTimeout(resolve, 1500));
-        const snapshot = await open({ environmentId, input });
-        if (snapshot._tag === "Failure") break;
-        const output = snapshot.value.history.replace(/\u001b\[[0-9;?]*[a-zA-Z]/g, "");
-        const encoded = output.match(
-          /^BOARD_IDEAS_BEGIN\s+([a-zA-Z0-9+/=\s]+?)\s+BOARD_IDEAS_END/m,
-        )?.[1];
-        if (encoded) {
-          ideas = decodeIdeas(encoded);
-          break;
-        }
-        if (/^BOARD_IDEAS_EXIT\s*$/m.test(output)) break;
-      }
+      const encoded = await run(card.id, cwd, suggestionScript, range);
+      if (encoded) ideas = decodeIdeas(encoded);
     } finally {
       const result = ideas;
       setBatches((old) =>
@@ -70,9 +41,57 @@ export function useSuggestions(key: string, environmentId: EnvironmentId, cwd: s
           b.id === id ? { ...b, state: result ? "ready" : "failed", ideas: result ?? [] } : b,
         ),
       );
-      await close({ environmentId, input: { ...session, deleteHistory: true } });
     }
   };
   const dismiss = (id: string) => setBatches((old) => old.filter((b) => b.id !== id));
   return { enabled, setEnabled, batches, dismiss, generate };
+}
+
+export function useKanbanPrompt(environmentId: EnvironmentId) {
+  const open = useAtomCommand(terminalEnvironment.open, { reportFailure: false });
+  const write = useAtomCommand(terminalEnvironment.write, { reportFailure: false });
+  const close = useAtomCommand(terminalEnvironment.close, { reportFailure: false });
+  return async (
+    threadId: Card["id"],
+    cwd: string,
+    script: string,
+    range: string,
+    signal?: AbortSignal,
+  ) => {
+    const id = randomUUID();
+    const session = { threadId, terminalId: "ideas-" + id };
+    const input = {
+      ...session,
+      cwd,
+      cols: 240,
+      rows: 60,
+      env: { KANBAN_IDEAS: script, KANBAN_RANGE: range },
+    };
+
+    try {
+      const initial = await open({ environmentId, input });
+      if (signal?.aborted || initial._tag === "Failure" || initial.value.status === "error") return;
+      const sent = await write({
+        environmentId,
+        input: { ...session, data: suggestionCommand + "\recho BOARD_IDEAS_EXIT\r" },
+      });
+      if (sent._tag === "Failure") return;
+      for (let i = 0; i < 90; i++) {
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+        if (signal?.aborted) return;
+        const snapshot = await open({ environmentId, input });
+        if (snapshot._tag === "Failure") break;
+        const output = snapshot.value.history.replace(/\u001b\[[0-9;?]*[a-zA-Z]/g, "");
+        const encoded = output.match(
+          /^BOARD_IDEAS_BEGIN\s+([a-zA-Z0-9+/=\s]+?)\s+BOARD_IDEAS_END/m,
+        )?.[1];
+        if (encoded) {
+          return encoded;
+        }
+        if (/^BOARD_IDEAS_EXIT\s*$/m.test(output)) break;
+      }
+    } finally {
+      await close({ environmentId, input: { ...session, deleteHistory: true } });
+    }
+  };
 }
