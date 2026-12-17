@@ -27,6 +27,7 @@ export const settingsSchema = Schema.Struct({
   push: Schema.Boolean,
   github: Schema.Boolean,
   ci: Schema.optional(Schema.String),
+  autoResolveConflicts: Schema.optional(Schema.Boolean),
   autoCI: Schema.optional(Schema.Boolean),
   useCoolify: Schema.optional(Schema.Boolean),
   deploy: Schema.optional(Schema.String),
@@ -43,6 +44,9 @@ export const cardSchema = Schema.Struct({
   previousRun: Schema.NullOr(Schema.String),
   receipt: Schema.String,
   delivery: Schema.optional(deliverySchema),
+  conflict: Schema.optional(
+    Schema.Struct({ head: Schema.String, source: Schema.String, target: Schema.String }),
+  ),
 });
 export type Card = typeof cardSchema.Type;
 export const boardSchema = Schema.Array(cardSchema);
@@ -69,6 +73,7 @@ export function laneFor(
   }
   if (thread?.settledOverride === "settled") return "settled";
   if (
+    !card.conflict &&
     thread?.pullRequests.some(
       (pr) =>
         pr.source !== "stack-dismissed" &&
@@ -78,6 +83,7 @@ export function laneFor(
   )
     return "ci";
   if (
+    !card.conflict &&
     thread?.pullRequests.some(
       (pr) =>
         pr.source !== "stack-dismissed" &&

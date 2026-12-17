@@ -1,3 +1,4 @@
+import * as Schema from "effect/Schema";
 import { usePullRequestLinking } from "~/hooks/usePullRequestLinking";
 import { useGT } from "gt-react";
 import type { EnvironmentId } from "@t3tools/contracts";
@@ -6,6 +7,11 @@ import { useAtomCommand } from "~/state/use-atom-command";
 import { terminalEnvironment } from "~/state/terminal";
 import type { Card } from "./board";
 import { finishCommand, finishEnv } from "./finish";
+
+export class KanbanMergeConflict extends Schema.TaggedError<KanbanMergeConflict>()(
+  "KanbanMergeConflict",
+  { head: Schema.String, message: Schema.String },
+) {}
 
 export function useFinishTask(environmentId: EnvironmentId) {
   const gt = useGT();
@@ -20,7 +26,15 @@ export function useFinishTask(environmentId: EnvironmentId) {
       cwd,
       cols: 240,
       rows: 60,
-      env: finishEnv(source, card.settings, commitMessage, !!commitMessage),
+      env: finishEnv(
+        source,
+        card.settings,
+        commitMessage,
+        !!commitMessage,
+        card.conflict?.target === card.settings.target && card.conflict.source === source
+          ? card.conflict.head
+          : "",
+      ),
     };
     const failed = gt`Could not verify the result. Check Git and the pull request before retrying.`;
     const messages: Record<string, string> = {
@@ -68,6 +82,9 @@ export function useFinishTask(environmentId: EnvironmentId) {
             .catch(() => undefined);
         }
         const failure = output.match(/^BOARD_ERROR ([\w-]+)/m)?.[1];
+        const conflict = output.match(/^BOARD_CONFLICT ([a-f0-9]{40,64})$/m)?.[1];
+        if (failure === "conflict" && conflict)
+          throw new KanbanMergeConflict({ head: conflict, message: messages.conflict! });
         if (failure)
           throw new Error(
             messages[failure] ?? gt`Git stopped at ${{ step: failure }}. Check the task branch.`,

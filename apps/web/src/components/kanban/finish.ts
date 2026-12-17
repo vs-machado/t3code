@@ -16,7 +16,6 @@ git rev-parse --verify HEAD >/dev/null || fail no-commit
 for state in MERGE_HEAD REBASE_HEAD CHERRY_PICK_HEAD REVERT_HEAD rebase-apply rebase-merge; do
   test ! -e "$(git rev-parse --git-path "$state")" || fail git-busy
 done
-old=$(git rev-parse --verify "refs/heads/$dst") || fail missing-target
 if test "$KANBAN_MODE" = github; then
   test "$src" != "$dst" || fail same-branch
   command -v gh >/dev/null && gh auth status >/dev/null 2>&1 || fail github-auth
@@ -39,7 +38,17 @@ fi
 test -z "$(git status --porcelain)" || fail dirty
 head=$(git rev-parse HEAD)
 if test "$KANBAN_MODE" = github; then
-  git push origin "$head:refs/heads/$src" || fail push
+  if test -n "$KANBAN_LEASE" && test "$KANBAN_LEASE" != "$head"; then
+    printf '%s\n' "$KANBAN_LEASE" | grep -Eq '^[a-f0-9]{40,64}$' || fail push
+    remote=$(git ls-remote --exit-code origin "refs/heads/$src" | cut -f1) || fail push
+    if test "$remote" = "$KANBAN_LEASE"; then
+      git push --force-with-lease="refs/heads/$src:$KANBAN_LEASE" origin "$head:refs/heads/$src" || fail push
+    else
+      git push origin "$head:refs/heads/$src" || fail push
+    fi
+  else
+    git push origin "$head:refs/heads/$src" || fail push
+  fi
   owner=$(echo "$repo" | cut -d/ -f1)
   pr=$(gh api -X GET "repos/$repo/pulls" -f state=open -f "head=$owner:$src" -f "base=$dst" --jq '.[0].number // empty') || fail pr
   if test -z "$pr"; then
@@ -55,12 +64,24 @@ if test "$KANBAN_MODE" = github; then
     test "$actual" != "open $repo $src $dst $head" || break
   done
   test "$actual" = "open $repo $src $dst $head" || fail pr-head
-  sha=$(gh api -X PUT "$endpoint/merge" -f "sha=$head" -f merge_method=rebase --jq 'select(.merged == true) | .sha') || fail merge
+  mergeable=$(gh api "$endpoint" --jq '.mergeable | tostring') || fail pr-read
+  if test "$mergeable" = false; then
+    echo "BOARD_CONFLICT $head"
+    fail conflict
+  fi
+  sha=$(gh api -X PUT "$endpoint/merge" -f "sha=$head" -f merge_method=rebase --jq 'select(.merged == true) | .sha') || {
+    if test "$(gh api "$endpoint" --jq '.mergeable | tostring')" = false; then
+      echo "BOARD_CONFLICT $head"
+      fail conflict
+    fi
+    fail merge
+  }
   printf '%s\n' "$sha" | grep -Eq '^[a-f0-9]{40,64}$' || fail queued
   echo "BOARD_SHA $sha"
   echo "BOARD_OK GitHub $src -> $dst"
   exit
 fi
+old=$(git rev-parse --verify "refs/heads/$dst") || fail missing-target
 if test "$src" != "$dst"; then
   target=$(git worktree list --porcelain | awk -v ref="refs/heads/$dst" '/^worktree / {path=substr($0,10)} /^branch / && substr($0,8)==ref {print path}')
   if test -n "$target"; then
@@ -74,7 +95,12 @@ if test "$src" != "$dst"; then
     git worktree add --detach "$tmp" "$head" || fail temp
     cleanup() { git worktree remove --force "$tmp" >/dev/null 2>&1 || true; }
     trap cleanup EXIT
-    git -C "$tmp" -c rebase.updateRefs=false rebase --no-autostash "$old" || fail conflict
+    git -C "$tmp" -c rebase.updateRefs=false rebase --no-autostash "$old" || {
+      if test -n "$(git -C "$tmp" diff --name-only --diff-filter=U)"; then
+        echo "BOARD_CONFLICT $head"
+      fi
+      fail conflict
+    }
     next=$(git -C "$tmp" rev-parse HEAD)
     git merge-base --is-ancestor "$old" "$next" || fail conflict
     test "$(git rev-parse HEAD)" = "$head" || fail wrong-branch
@@ -96,7 +122,13 @@ echo "BOARD_RANGE $old:$next"
 echo "BOARD_OK $dst $(git rev-parse --short "$next")"
 `;
 
-export function finishEnv(source: string, settings: Settings, message: string, commit: boolean) {
+export function finishEnv(
+  source: string,
+  settings: Settings,
+  message: string,
+  commit: boolean,
+  lease: string,
+) {
   return {
     KANBAN_FINISH: finishScript,
     KANBAN_SOURCE: source,
@@ -104,5 +136,6 @@ export function finishEnv(source: string, settings: Settings, message: string, c
     KANBAN_MODE: settings.github ? "github" : settings.push ? "push" : "local",
     KANBAN_COMMIT: commit ? "yes" : "no",
     KANBAN_MESSAGE: message,
+    KANBAN_LEASE: lease,
   };
 }
