@@ -1,3 +1,5 @@
+import { RightPanelResizeHandle } from "~/components/preview/RightPanelResizeHandle";
+import { RESIZABLE_WIDTH_PROPERTY, useResizableWidth } from "~/hooks/useResizableWidth";
 import { useCommitMessage } from "./useCommitMessage";
 import { CoolifySettings, useCoolify } from "./CoolifySettings";
 import { startDelivery } from "./delivery";
@@ -161,6 +163,13 @@ export function KanbanBoard({
   const [finishing, setFinishing] = useState(false);
   const [commit, setCommit] = useState(false);
   const [showDiff, setShowDiff] = useState(false);
+  const reviewWidth = useResizableWidth({
+    storageKey: "t3code.kanbanReviewWidth",
+    defaultWidth: 320,
+    minWidth: 240,
+    maxWidth: 720,
+    edge: "right",
+  });
   const names: Record<Lane, string> = {
     pending: gt`Pending`,
     implementing: gt`Implementation`,
@@ -789,8 +798,30 @@ export function KanbanBoard({
             <TaskChat key={task.id} threadRef={ref} viaEnvironmentId={environmentId} />
           </Suspense>
         ) : (
-          <div className="flex min-h-0 flex-1 flex-col md:flex-row">
-            <aside className="flex max-h-80 shrink-0 flex-col gap-4 overflow-y-auto border-r p-4 md:max-h-none md:w-80">
+          <div
+            className="relative flex min-h-0 flex-1 flex-col md:flex-row"
+            style={
+              {
+                "--kanban-review-width": `var(${RESIZABLE_WIDTH_PROPERTY})`,
+                [RESIZABLE_WIDTH_PROPERTY]: `${reviewWidth.width}px`,
+              } as React.CSSProperties
+            }
+          >
+            <RightPanelResizeHandle
+              handlers={reviewWidth.handlers}
+              className="hidden left-[min(var(--kanban-review-width),65%)] -translate-x-1/2 md:block"
+              label={gt`Resize commit and diff panes`}
+              tabIndex={0}
+              aria-valuemin={240}
+              aria-valuemax={720}
+              aria-valuenow={reviewWidth.width}
+              onKeyDown={(event) => {
+                if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+                event.preventDefault();
+                reviewWidth.setWidth(reviewWidth.width + (event.key === "ArrowRight" ? 16 : -16));
+              }}
+            />
+            <aside className="flex max-h-80 shrink-0 flex-col gap-4 overflow-y-auto border-r p-4 md:max-h-none md:max-w-[65%] md:w-[var(--kanban-review-width)]">
               <div className="text-xs font-medium text-muted-foreground">
                 {names[lane(task)]} · {thread?.latestRun?.status}
               </div>
@@ -928,7 +959,7 @@ export function KanbanBoard({
                 </>
               )}
             </aside>
-            <div className="min-h-0 min-w-0 flex-1">
+            <div className="relative min-h-0 min-w-0 flex-1">
               {cwd ? (
                 <Suspense fallback={<LoaderCircle className="m-auto animate-spin" />}>
                   <DiffPanel
