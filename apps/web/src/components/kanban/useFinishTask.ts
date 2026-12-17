@@ -13,14 +13,14 @@ export function useFinishTask(environmentId: EnvironmentId) {
   const open = useAtomCommand(terminalEnvironment.open, { reportFailure: false });
   const write = useAtomCommand(terminalEnvironment.write, { reportFailure: false });
   const close = useAtomCommand(terminalEnvironment.close, { reportFailure: false });
-  return async (card: Card, cwd: string, source: string, commitTitle: string) => {
+  return async (card: Card, cwd: string, source: string, commitMessage: string) => {
     const session = { threadId: card.id, terminalId: "kanban-" + randomUUID() };
     const input = {
       ...session,
       cwd,
       cols: 240,
       rows: 60,
-      env: finishEnv(source, card.settings, commitTitle, !!commitTitle),
+      env: finishEnv(source, card.settings, commitMessage, !!commitMessage),
     };
     const failed = gt`Could not verify the result. Check Git and the pull request before retrying.`;
     const messages: Record<string, string> = {

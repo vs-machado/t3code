@@ -1,4 +1,4 @@
-import { useCommitTitle } from "./useCommitTitle";
+import { useCommitMessage } from "./useCommitMessage";
 import { CoolifySettings, useCoolify } from "./CoolifySettings";
 import { startDelivery } from "./delivery";
 import { useDelivery } from "./useDelivery";
@@ -214,11 +214,12 @@ export function KanbanBoard({
   );
   const source = checkout.data?.refName;
   const dirty = checkout.data?.hasWorkingTreeChanges;
-  const subject = useCommitTitle(
+  const draftMessage = useCommitMessage(
     environmentId,
     finishing && dirty ? task?.id : undefined,
     cwd,
     source ?? undefined,
+    task?.title ?? "",
   );
   const save = (card: Card) =>
     setCards((old) =>
@@ -309,7 +310,11 @@ export function KanbanBoard({
         card,
         cwd,
         source,
-        commit && dirty ? subject.title.trim() : "",
+        commit && dirty && draftMessage.title.trim()
+          ? [draftMessage.title.trim(), draftMessage.description.trim()]
+              .filter(Boolean)
+              .join("\n\n")
+          : "",
       );
       const delivery =
         card.settings.push || card.settings.github
@@ -795,19 +800,41 @@ export function KanbanBoard({
                         <input
                           className={field}
                           disabled={!!busy}
-                          value={subject.title}
-                          onChange={(e) => subject.change(e.target.value)}
+                          value={draftMessage.title}
+                          onChange={(e) => draftMessage.change(e.target.value)}
                           placeholder={
-                            subject.pending
+                            draftMessage.pending
                               ? gt`Generating from recent commits and changes...`
                               : gt`Enter a commit title`
                           }
                         />
                       </label>
-                      {subject.failed && (
+                      <label className="block text-sm">
+                        {gt`Commit description`}
+                        <textarea
+                          rows={4}
+                          className={field + " min-h-24 resize-y"}
+                          disabled={!!busy}
+                          value={draftMessage.description}
+                          onChange={(e) => draftMessage.changeDescription(e.target.value)}
+                          placeholder={
+                            draftMessage.pending
+                              ? gt`Generating commit description...`
+                              : gt`Optional commit body`
+                          }
+                        />
+                      </label>
+                      <p className="text-xs text-muted-foreground">
+                        {draftMessage.usedChat === undefined
+                          ? gt`Loading task conversation...`
+                          : draftMessage.usedChat
+                            ? gt`Codex uses excerpts from this chat, recent commits and a limited diff.`
+                            : gt`Chat unavailable. Codex uses the task title, recent commits and a limited diff.`}
+                      </p>
+                      {draftMessage.failed && (
                         <div className="text-xs">
-                          {gt`Codex unavailable. Enter a title or retry.`}{" "}
-                          <Button onClick={subject.retry}>{gt`Retry`}</Button>
+                          {gt`Codex unavailable. Write the message or retry.`}{" "}
+                          <Button onClick={draftMessage.retry}>{gt`Retry`}</Button>
                         </div>
                       )}
                       <label className="flex gap-2 text-sm">
@@ -851,7 +878,7 @@ export function KanbanBoard({
                       !source ||
                       !canMerge ||
                       !task.settings.target.trim() ||
-                      (!!dirty && (!commit || !subject.title.trim())) ||
+                      (!!dirty && (!commit || !draftMessage.title.trim())) ||
                       lane(task) !== "review"
                     }
                     onClick={() => void finish(task)}

@@ -34,7 +34,7 @@ fi
 dirty=$(git status --porcelain --untracked-files=normal) || fail status
 if test -n "$dirty"; then
   test "$KANBAN_COMMIT" = yes || fail dirty
-  git add -A -- . && git commit -m "$KANBAN_TITLE" || fail commit
+  git add -A -- . && git commit -m "$KANBAN_MESSAGE" || fail commit
 fi
 test -z "$(git status --porcelain)" || fail dirty
 head=$(git rev-parse HEAD)
@@ -96,13 +96,13 @@ echo "BOARD_RANGE $old:$next"
 echo "BOARD_OK $dst $(git rev-parse --short "$next")"
 `;
 
-export function finishEnv(source: string, settings: Settings, title: string, commit: boolean) {
+export function finishEnv(source: string, settings: Settings, message: string, commit: boolean) {
   return {
     KANBAN_FINISH: finishScript,
     KANBAN_SOURCE: source,
     KANBAN_TARGET: settings.target,
     KANBAN_MODE: settings.github ? "github" : settings.push ? "push" : "local",
     KANBAN_COMMIT: commit ? "yes" : "no",
-    KANBAN_TITLE: title,
+    KANBAN_MESSAGE: message,
   };
 }
